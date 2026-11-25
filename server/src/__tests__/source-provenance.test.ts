@@ -183,6 +183,20 @@ suite("write-time provenance API and immutable description history", () => {
     expect(promotion).toMatchObject({ preset: "low_trust_review", disposition: "promoted" });
     await expect(db.update(heartbeatRuns).set({ trustSnapshot: null }).where(eq(heartbeatRuns.id, lowRun))).rejects.toThrow();
   });
+  it("redacts quarantined current descriptions, revisions and comments in complete history", async () => {
+    const sourceTrust = { preset: "low_trust_review" as const, disposition: "quarantined" as const, sourceIssueId: issueId };
+    const [quarantined] = await db.insert(issues).values({ companyId, title: "Quarantined source", description: "untrusted description bytes", sourceTrust }).returning();
+    await db.insert(issueComments).values({ companyId, issueId: quarantined.id, authorAgentId: agentId, body: "untrusted comment bytes", sourceTrust });
+    const history = await get(`/issues/${quarantined.id}/source-history`);
+    expect(history.status).toBe(200);
+    expect(history.body.commentCount).toBe(1);
+    expect(history.body.revisionCount).toBe(1);
+    expect(JSON.stringify(history.body)).not.toContain("untrusted description bytes");
+    expect(JSON.stringify(history.body)).not.toContain("untrusted comment bytes");
+    const revisions = await get(`/issues/${quarantined.id}/description-revisions`);
+    expect(revisions.status).toBe(200);
+    expect(JSON.stringify(revisions.body)).not.toContain("untrusted description bytes");
+  });
   it("rejects edited positive bytes and immutable provenance rewrites", async () => {
     const res = await post({ body: "Original" }); expect(res.status).toBe(201);
     await db.update(issueComments).set({ body: "Edited" }).where(eq(issueComments.id, res.body.id));

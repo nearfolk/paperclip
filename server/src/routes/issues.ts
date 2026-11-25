@@ -5161,11 +5161,14 @@ export function issueRoutes(
       const revisions = await tx.select().from(issueDescriptionRevisions)
         .where(and(eq(issueDescriptionRevisions.issueId, issue.id), eq(issueDescriptionRevisions.companyId, issue.companyId)))
         .orderBy(asc(issueDescriptionRevisions.revisionNumber));
+      const readableComments = await svc.redactCommentsForRead(comments);
       return { version: 1, companyId: issue.companyId, issueId: issue.id,
-        description: current.description, descriptionRevisionId: current.descriptionRevisionId,
+        description: req.actor.type === "agent"
+          ? redactQuarantinedBodyForHigherTrust({ body: current.description, sourceTrust: current.sourceTrust }).body
+          : current.description, descriptionRevisionId: current.descriptionRevisionId,
         descriptionRevisionNumber: current.descriptionRevisionNumber,
         commentCount: comments.length, revisionCount: revisions.length,
-        comments: req.actor.type === "agent" ? comments.map(sanitizeQuarantinedCommentForHigherTrust) : comments,
+        comments: req.actor.type === "agent" ? readableComments.map(sanitizeQuarantinedCommentForHigherTrust) : readableComments,
         descriptionRevisions: req.actor.type === "agent" ? revisions.map(redactQuarantinedBodyForHigherTrust) : revisions };
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
     res.json(history);

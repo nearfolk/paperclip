@@ -95,6 +95,10 @@ quarantine redaction rules:
   transaction. It returns version 1, company/issue IDs, comment/revision counts
   and complete arrays. It does not silently truncate. This complete snapshot is
   the protected collector's input; a transport/size/API failure blocks it.
+  Deleted comments remain tombstones with empty bodies and no presentation or
+  metadata. Ordinary comment redaction also applies. Quarantine covers the
+  current description, every revision and comments. Redacted evidence cannot
+  satisfy the guard's original-byte checks.
 
 Issue GET exposes `descriptionRevisionId`, `descriptionRevisionNumber` and
 `descriptionProvenance`; run GET exposes `trustSnapshot`. The shared types and

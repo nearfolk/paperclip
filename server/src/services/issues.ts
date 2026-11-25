@@ -7522,6 +7522,12 @@ export function issueService(db: Db) {
       return redactIssueComment(enrichedComment ?? comment, censorUsernameInLogs);
     },
 
+    // Preserve ordinary read redaction without deriving or replacing source authors.
+    redactCommentsForRead: async (comments: Array<typeof issueComments.$inferSelect>) => {
+      const { censorUsernameInLogs } = await instanceSettings.getGeneral();
+      return comments.map(comment => redactIssueComment(comment, censorUsernameInLogs));
+    },
+
     removeComment: async (commentId: string) => {
       const currentUserRedactionOptions = {
         enabled: (await instanceSettings.getGeneral()).censorUsernameInLogs,

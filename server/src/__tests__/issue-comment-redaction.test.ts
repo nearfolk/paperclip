@@ -148,6 +148,12 @@ describeEmbeddedPostgres("deleted issue comment redaction", () => {
     expect(exactComment?.body).toBe("");
     expect(exactComment?.metadata).toBeNull();
 
+    const sourceHistory = await request(createApp(companyId)).get(`/api/issues/${issueId}/source-history`);
+    expect(sourceHistory.status).toBe(200);
+    expect(sourceHistory.body.comments[0]).toMatchObject({ id: commentId, body: "", metadata: null, presentation: null });
+    expect(JSON.stringify(sourceHistory.body)).not.toContain("secret deleted body");
+    expect(JSON.stringify(sourceHistory.body)).not.toContain("secret metadata");
+
     const heartbeatContext = await request(createApp(companyId))
       .get(`/api/issues/${issueId}/heartbeat-context`)
       .query({ wakeCommentId: commentId });
