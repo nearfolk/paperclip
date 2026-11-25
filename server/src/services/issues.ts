@@ -1,5 +1,6 @@
+import { produceSourceProvenance, type ProvenanceActor } from "./source-provenance.js";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNull, like, lt, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
@@ -596,6 +597,7 @@ type IssueUserContextInput = {
 type ProjectGoalReader = Pick<Db, "select">;
 type DbReader = Pick<Db, "select">;
 type IssueCreateInput = Omit<typeof issues.$inferInsert, "companyId"> & {
+  provenanceActor?: ProvenanceActor;
   labelIds?: string[];
   blockedByIssueIds?: string[];
   inheritExecutionWorkspaceFromIssueId?: string | null;
@@ -2543,6 +2545,9 @@ async function listIssueBlockerAttentionMap(
 }
 
 const issueListSelect = {
+  descriptionRevisionId: issues.descriptionRevisionId,
+  descriptionRevisionNumber: issues.descriptionRevisionNumber,
+  descriptionProvenance: issues.descriptionProvenance,
   id: issues.id,
   companyId: issues.companyId,
   projectId: issues.projectId,
@@ -6236,6 +6241,7 @@ export function issueService(db: Db) {
 
     create: async (companyId: string, data: IssueCreateInput) => {
       const {
+        provenanceActor,
         labelIds: inputLabelIds,
         blockedByIssueIds,
         inheritExecutionWorkspaceFromIssueId,
@@ -6522,6 +6528,10 @@ export function issueService(db: Db) {
           }),
         );
 
+        values.id ??= randomUUID();
+        values.descriptionProvenance = await produceSourceProvenance({ db: tx as unknown as Db,
+          issue: { ...values, id: values.id, companyId }, actor: provenanceActor,
+          sourceKind: "description", sourceId: randomUUID(), body: values.description ?? null, createdAt: new Date() });
         const [issue] = await tx.insert(issues).values(values).returning();
         if (idempotencyKey) {
           await tx.insert(issueCreateIdempotencyKeys).values({
@@ -6565,6 +6575,7 @@ export function issueService(db: Db) {
     update: async (
       id: string,
       data: Partial<typeof issues.$inferInsert> & {
+        provenanceActor?: ProvenanceActor;
         labelIds?: string[];
         blockedByIssueIds?: string[];
         actorAgentId?: string | null;
@@ -6580,6 +6591,7 @@ export function issueService(db: Db) {
       if (!existing) return null;
 
       const {
+        provenanceActor,
         labelIds: nextLabelIds,
         blockedByIssueIds,
         actorAgentId,
@@ -6738,6 +6750,14 @@ export function issueService(db: Db) {
           projectGoalId: nextProjectGoalId,
           defaultGoalId: defaultCompanyGoal?.id ?? null,
         });
+        if (patch.description !== undefined) {
+          // Lock before producing evidence; the trigger assigns the next revision
+          // under this same row lock, including concurrent and non-route writes.
+          const [current] = await tx.select().from(issues).where(eq(issues.id, id)).for("update");
+          patch.descriptionProvenance = current.description === patch.description ? current.descriptionProvenance
+            : await produceSourceProvenance({ db: tx as Db, issue: { ...current, ...patch }, actor: provenanceActor,
+              sourceKind: "description", sourceId: randomUUID(), body: patch.description, createdAt: new Date() });
+        }
         const updated = await tx
           .update(issues)
           .set(patch)
@@ -7577,6 +7597,7 @@ export function issueService(db: Db) {
       body: string,
       actor: { agentId?: string; userId?: string; runId?: string | null },
       options?: {
+        provenanceActor?: ProvenanceActor;
         authorType?: IssueCommentAuthorType | null;
         presentation?: IssueCommentPresentation | null;
         metadata?: IssueCommentMetadata | null;
@@ -7584,9 +7605,10 @@ export function issueService(db: Db) {
         createdAt?: Date | string | null;
       },
       dbOrTx: any = db,
-    ) => {
+    ): Promise<typeof issueComments.$inferSelect> => {
+      if (dbOrTx === db) return db.transaction(tx => issueService(db).addComment(issueId, body, actor, options, tx));
       const issue = await dbOrTx
-        .select({ companyId: issues.companyId })
+        .select({ id: issues.id, companyId: issues.companyId, projectId: issues.projectId, executionPolicy: issues.executionPolicy })
         .from(issues)
         .where(eq(issues.id, issueId))
         .then((rows: Array<{ companyId: string }>) => rows[0] ?? null);
@@ -7603,7 +7625,7 @@ export function issueService(db: Db) {
       assertIssueCommentAuthorTypeAllowed(actor, authorType);
       const presentation = issueCommentPresentationSchema.nullable().parse(options?.presentation ?? null);
       const metadata = issueCommentMetadataSchema.nullable().parse(options?.metadata ?? null);
-      const createdAt = options?.createdAt ? new Date(options.createdAt) : null;
+      const createdAt = options?.createdAt ? new Date(options.createdAt) : new Date();
       // Invalid/stale run ids must not 500 the insert — null out unknowns.
       const createdByRunId = await resolveCommentCreatedByRunId(dbOrTx, issue.companyId, actor.runId);
       if (actor.runId && !createdByRunId) {
@@ -7612,9 +7634,15 @@ export function issueService(db: Db) {
           "dropping invalid createdByRunId for issue comment insert",
         );
       }
+      const commentId = randomUUID();
+      const sourceProvenance = options?.createdAt || options?.sourceTrust?.disposition === "promoted" ? null
+        : await produceSourceProvenance({ db: dbOrTx, issue, actor: options?.provenanceActor,
+          sourceKind: "comment", sourceId: commentId, body: redactedBody, createdAt });
       const [comment] = await dbOrTx
         .insert(issueComments)
         .values({
+          id: commentId,
+          sourceProvenance,
           companyId: issue.companyId,
           issueId,
           authorAgentId: actor.agentId ?? null,
@@ -7625,7 +7653,7 @@ export function issueService(db: Db) {
           presentation,
           metadata,
           sourceTrust: options?.sourceTrust ?? null,
-          ...(createdAt && !Number.isNaN(createdAt.getTime()) ? { createdAt } : {}),
+          ...(createdAt && !Number.isNaN(createdAt.getTime()) ? { createdAt, updatedAt: createdAt } : {}),
         })
         .returning();
 

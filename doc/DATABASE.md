@@ -253,3 +253,10 @@ pnpm secrets:migrate-inline-env --apply
 ```
 
 Hosted AWS provider notes live in [SECRETS-AWS-PROVIDER.md](./SECRETS-AWS-PROVIDER.md).
+
+
+## Source provenance and description history
+
+Write-time comment provenance, immutable run trust snapshots, and atomic append-only
+issue-description revisions are defined in [SOURCE-PROVENANCE.md](SOURCE-PROVENANCE.md).
+Legacy nulls remain unknown; no historical trust or authorship is backfilled.

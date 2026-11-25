@@ -1,3 +1,4 @@
+import { originalFailureFindingIds } from "./fork-required-history.mjs";
 import { sha256 } from './fork-release-record.mjs';
 
 // Historical text supplies only negative evidence. No prose, quoted input,
@@ -14,7 +15,8 @@ export function inventorySource(source) {
   const body = source.body ?? '';
   const prefix = source.sourceKind === 'description' ? source.revisionId ?? `unresolved-${source.issueId}` : source.id;
   const findings = [];
-  if (failure.test(body)) findings.push({ id: `${prefix}:FAIL`, kind: 'failure', start: 0, end: body.length, text: body });
+  if (failure.test(body)) for (const id of originalFailureFindingIds(source) ?? [`${prefix}:FAIL`])
+    findings.push({ id, kind: 'failure', start: 0, end: body.length, text: body });
   failure.lastIndex = 0;
   let ordinal = 0;
   // Retain individual matches, including adjacent restrictions on the same line.

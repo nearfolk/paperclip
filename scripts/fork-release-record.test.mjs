@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { RECORD_SCHEMA, canonical, parseRecord, serializeRecord, authenticateRecord } from './fork-release-record.mjs';
+import { RECORD_SCHEMA, canonical, parseRecord, serializeRecord, authenticateRecord, sha256 } from './fork-release-record.mjs';
 import { evaluateRecordAuthority } from './fork-release-authority.mjs';
 import { inventorySource, sourceBinding } from './fork-release-sources.mjs';
 
@@ -21,8 +21,13 @@ function fixture() {
   x.add = (id, recordOrBody, actorId = 'qa', seconds = 10, issueId = 'gate') => {
     const source = { id, companyId: 'company', issueId, body: typeof recordOrBody === 'string' ? recordOrBody : serializeRecord(recordOrBody),
       authorAgentId: actorId, authorUserId: null, createdByRunId: `run-${id}`, createdAt: at(seconds), updatedAt: at(seconds),
-      sourceTrust: { preset: 'standard', disposition: 'promoted', sourceIssueId: issueId, sourceAgentId: actorId, sourceRunId: `run-${id}` } };
-    x.runs.push({ id: `run-${id}`, companyId: 'company', agentId: actorId, contextSnapshot: { issueId }, createdAt: at(0) });
+      sourceTrust: null };
+    const trustSnapshot = { version: 1, resolverVersion: 1, runId: `run-${id}`, companyId: 'company', agentId: actorId,
+      issueId, resolvedAt: at(0), resolution: { kind: 'standard' } };
+    source.sourceProvenance = { version: 1, origin: 'native', authorization: { version: 1, kind: 'issue-write', issueId }, companyId: 'company', issueId, sourceId: id, sourceKind: 'comment',
+      actorType: 'agent', actorId, actorRole: actors.find(a => a.id === actorId)?.role, runId: source.createdByRunId, createdAt: source.createdAt, bodySha256: sha256(source.body),
+      trust: { preset: 'standard', resolverVersion: 1, runSnapshot: trustSnapshot, membershipId: null, membershipRole: null, issueResolution: { kind: 'standard' } } };
+    x.runs.push({ id: `run-${id}`, companyId: 'company', agentId: actorId, contextSnapshot: { issueId }, createdAt: at(0), trustSnapshot });
     x.snapshot.comments.push(source); return source;
   };
   x.add('qa-pass', verdict('qa')); x.add('security-pass', verdict('security'));
@@ -54,10 +59,10 @@ test('fully authenticated independent records permit eligibility only after five
   x.nowMs--; assert.throws(() => evaluateRecordAuthority(x), /Five full minutes/);
 });
 for (const [name, mutate] of [
-  ['missing source trust', (s) => s.sourceTrust = null], ['quarantined source', s => s.sourceTrust.disposition = 'quarantined'],
-  ['copied promoted source', s => s.sourceTrust.promotedFrom = { artifactId: 'other' }],
-  ['wrong company', s => s.companyId = 'other'], ['wrong source trust issue', s => s.sourceTrust.sourceIssueId = 'other'],
-  ['wrong source trust author', s => s.sourceTrust.sourceAgentId = 'other'], ['wrong run binding', s => s.sourceTrust.sourceRunId = 'other'],
+  ['missing source trust', (s) => s.sourceProvenance = null], ['quarantined source', s => s.sourceTrust = { preset: 'low_trust_review', disposition: 'quarantined' }],
+  ['copied promoted source', s => s.sourceTrust = { preset: 'low_trust_review', disposition: 'promoted', promotedFrom: { artifactId: 'other' } }],
+  ['wrong company', s => s.companyId = 'other'], ['wrong source trust issue', s => s.sourceProvenance.issueId = 'other'],
+  ['wrong source trust author', s => s.sourceProvenance.actorId = 'other'], ['wrong run binding', s => s.sourceProvenance.runId = 'other'],
   ['missing actual author', s => { s.authorAgentId = null; s.onBehalfOfUserId = 'board'; }],
   ['dual authors', s => s.authorUserId = 'board'], ['edited positive', s => s.updatedAt = at(11)],
   ['missing update timestamp', s => delete s.updatedAt], ['deleted positive', s => s.deletedAt = at(12)],
@@ -104,15 +109,15 @@ for (const mutation of ['actor', 'source', 'head', 'base', 'hash', 'adjacent', '
   const x = fixture(), s = x.add('diagnostic', 'Input `Do not merge` was rejected.', 'qa', 1);
   const receipt = sourceReceipt(x, s, 'classify_historical_source');
   const r = parseRecord(receipt.body);
-  if (mutation === 'actor') { receipt.authorAgentId = 'author'; receipt.sourceTrust.sourceAgentId = 'author'; x.runs.at(-1).agentId = 'author'; }
+  if (mutation === 'actor') { receipt.authorAgentId = 'author'; receipt.sourceProvenance.actorId = receipt.sourceProvenance.actorRole = 'author'; receipt.sourceProvenance.trust.runSnapshot.agentId = 'author'; x.runs.at(-1).agentId = 'author'; }
   if (mutation === 'source') r.source.commentId = 'wrong';
   if (mutation === 'head' || mutation === 'base') r[mutation] = 'e'.repeat(40);
   if (mutation === 'hash') r.source.bodySha256 = 'e'.repeat(64);
   if (mutation === 'adjacent') s.body += ' Do not deploy.';
   if (mutation === 'edited') receipt.updatedAt = at(6);
-  if (mutation === 'missingTrust') s.sourceTrust = null;
+  if (mutation === 'missingTrust') s.sourceProvenance = null;
   if (mutation === 'findings') { r.source.findingIds = ['wrong']; r.classifications[0].findingId = 'wrong'; }
-  receipt.body = serializeRecord(r); assert.throws(() => evaluateRecordAuthority(x));
+  receipt.body = serializeRecord(r); receipt.sourceProvenance.bodySha256 = sha256(receipt.body); assert.throws(() => evaluateRecordAuthority(x));
 });
 test('adjacent live restriction cannot inherit even a newly hash-bound diagnostic classification', () => {
   const x = fixture(), s = x.add('diagnostic', 'Input `Do not merge` was rejected. Do not deploy.', 'qa', 1);
@@ -140,15 +145,15 @@ for (const kind of ['retract_failure', 'clear_restriction']) {
     const x = fixture(), source = x.add('negative-source', kind === 'retract_failure' ? 'FAIL' : 'Do not merge.', 'qa', 1);
     const receipt = sourceReceipt(x, source, kind);
     const r = parseRecord(receipt.body);
-    if (mutation === 'actor') { receipt.authorAgentId = 'author'; receipt.sourceTrust.sourceAgentId = 'author'; x.runs.at(-1).agentId = 'author'; }
+    if (mutation === 'actor') { receipt.authorAgentId = 'author'; receipt.sourceProvenance.actorId = receipt.sourceProvenance.actorRole = 'author'; receipt.sourceProvenance.trust.runSnapshot.agentId = 'author'; x.runs.at(-1).agentId = 'author'; }
     if (mutation === 'source') r.source.commentId = 'other';
     if (mutation === 'head' || mutation === 'base') r[mutation] = 'e'.repeat(40);
     if (mutation === 'hash') r.source.bodySha256 = 'e'.repeat(64);
     if (mutation === 'edited') receipt.updatedAt = at(6);
-    if (mutation === 'missingTrust') source.sourceTrust = null;
+    if (mutation === 'missingTrust') source.sourceProvenance = null;
     if (mutation === 'sameTime') receipt.createdAt = receipt.updatedAt = at(kind === 'retract_failure' ? 10 : 1);
     if (mutation === 'unknownAuthority') source.authorAgentId = 'unknown';
-    receipt.body = serializeRecord(r); assert.throws(() => evaluateRecordAuthority(x));
+    receipt.body = serializeRecord(r); receipt.sourceProvenance.bodySha256 = sha256(receipt.body); assert.throws(() => evaluateRecordAuthority(x));
   });
 }
 for (const body of [
@@ -176,7 +181,7 @@ test('LIV-11650:F3 required review descriptions contribute restrictions', () => 
   x.contract.requiredVerdicts = [d];
   x.actors.push({ id: 'team-seat', actorType: 'agent', role: 'engineer', companyId: 'company' });
   x.required = [{ ...structuredClone(x.implementation), issue: { ...x.implementation.issue, id: 'team-ticket', description: 'Do not merge.', assigneeAgentId: 'team-seat' } }];
-  for (const s of x.snapshot.comments) { const r = parseRecord(s.body); r.requiredReviews.push(d); s.body = serializeRecord(r); }
+  for (const s of x.snapshot.comments) { const r = parseRecord(s.body); r.requiredReviews.push(d); s.body = serializeRecord(r); s.sourceProvenance.bodySha256 = sha256(s.body); }
   const r = verdict('team'); r.requiredReviews.push(d);
   const team = x.add('team-pass', r, 'team-seat', 10, 'team-ticket');
   x.snapshot.comments.pop(); x.required[0].comments = [team];
@@ -184,4 +189,23 @@ test('LIV-11650:F3 required review descriptions contribute restrictions', () => 
   x.required[0].issue.description = '';
   assert.equal(evaluateRecordAuthority(x).reviewerId, 'qa');
   team.updatedAt = at(11); assert.throws(() => evaluateRecordAuthority(x), /Edited/);
+});
+
+for (const [name, mutate] of [
+  ['missing issue authorization', p => p.authorization = null], ['wrong authorized issue', p => p.authorization.issueId = 'other'],
+  ['producer version', p => p.version = 2], ['copied origin', p => p.origin = 'promoted'],
+  ['body hash', p => p.bodySha256 = '0'.repeat(64)], ['source ID', p => p.sourceId = 'other'],
+  ['description substitution', p => p.sourceKind = 'description'], ['write time', p => p.createdAt = at(1)],
+  ['resolved role', p => p.actorRole = 'ceo'], ['unknown trust', p => p.trust.preset = 'unknown'],
+  ['denied issue', p => p.trust.issueResolution.kind = 'denied'], ['resolver version', p => p.trust.resolverVersion = 2],
+  ['missing run snapshot', p => p.trust.runSnapshot = null], ['snapshot low trust', p => p.trust.runSnapshot.resolution.kind = 'low_trust_review'],
+  ['future run resolution', p => p.trust.runSnapshot.resolvedAt = at(20)],
+]) test(`producer provenance rejects ${name}`, () => {
+  const x = fixture(); mutate(x.snapshot.comments[0].sourceProvenance);
+  assert.throws(() => evaluateRecordAuthority(x));
+});
+test('an unauthenticated structured historical FAIL remains negative evidence', () => {
+  const x = fixture(); const r = { ...verdict('qa'), result: 'FAIL', head: base };
+  const s = x.add('untrusted-failure', r, 'qa', 1); s.sourceProvenance = null;
+  assert.throws(() => evaluateRecordAuthority(x), /Unretracted FAIL/);
 });

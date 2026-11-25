@@ -1,8 +1,9 @@
+import { issueDescriptionRevisions } from "@paperclipai/db";
 import { createHash, randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
 import { z } from "zod";
-import { and, asc, desc, eq, inArray, isNull, notInArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import {
   activityLog,
@@ -2588,6 +2589,18 @@ export function issueRoutes(
   } = {},
 ) {
   const router = Router();
+  // These fields belong to the producer, never the request body. Check before
+  // Zod strips unknown keys so attempted attribution overrides are rejected.
+  router.use((req, res, next) => {
+    const reserved = ["sourceProvenance", "descriptionProvenance", "descriptionRevisionId", "descriptionRevisionNumber",
+      "provenanceActor", "trustSnapshot", "createdByRunId", "createdByAgentId", "createdByUserId", "authorAgentId", "authorUserId"];
+    const bodies = [req.body, ...(Array.isArray(req.body?.children) ? req.body.children : [])];
+    if (bodies.some(body => body && reserved.some(key => Object.hasOwn(body, key)))) {
+      res.status(400).json({ error: "Server-owned provenance and author fields cannot be supplied" });
+      return;
+    }
+    next();
+  });
   const svc = issueService(db);
   const access = accessService(db);
   const heartbeat = heartbeatService(db, {
@@ -5137,6 +5150,48 @@ export function issueRoutes(
     res.json(removed);
   });
 
+  router.get("/issues/:id/source-history", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue || !(await assertIssueReadAllowed(req, res, issue))) return;
+    const history = await db.transaction(async tx => {
+      const [current] = await tx.select().from(issueRows).where(and(eq(issueRows.id, issue.id), eq(issueRows.companyId, issue.companyId)));
+      if (!current) throw notFound("Issue not found");
+      const comments = await tx.select().from(issueComments).where(and(eq(issueComments.issueId, issue.id), eq(issueComments.companyId, issue.companyId)))
+        .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
+      const revisions = await tx.select().from(issueDescriptionRevisions)
+        .where(and(eq(issueDescriptionRevisions.issueId, issue.id), eq(issueDescriptionRevisions.companyId, issue.companyId)))
+        .orderBy(asc(issueDescriptionRevisions.revisionNumber));
+      return { version: 1, companyId: issue.companyId, issueId: issue.id,
+        description: current.description, descriptionRevisionId: current.descriptionRevisionId,
+        descriptionRevisionNumber: current.descriptionRevisionNumber,
+        commentCount: comments.length, revisionCount: revisions.length,
+        comments: req.actor.type === "agent" ? comments.map(sanitizeQuarantinedCommentForHigherTrust) : comments,
+        descriptionRevisions: req.actor.type === "agent" ? revisions.map(redactQuarantinedBodyForHigherTrust) : revisions };
+    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+    res.json(history);
+  });
+
+  router.get("/issues/:id/description-revisions", async (req, res) => {
+    const issue = await getAccessibleResource(req, res, svc.getById(req.params.id as string), "Issue not found");
+    if (!issue || !(await assertIssueReadAllowed(req, res, issue))) return;
+    const after = Number(req.query.after ?? 0);
+    const limit = Number(req.query.limit ?? 100);
+    const through = Number(req.query.through ?? issue.descriptionRevisionNumber);
+    if (![after, limit, through].every(Number.isSafeInteger) || after < 0 || limit < 1 || limit > 100
+      || through < after || through > issue.descriptionRevisionNumber) {
+      res.status(400).json({ error: "Invalid description history cursor" }); return;
+    }
+    const rows = await db.select().from(issueDescriptionRevisions)
+      .where(and(eq(issueDescriptionRevisions.companyId, issue.companyId), eq(issueDescriptionRevisions.issueId, issue.id),
+        sql`${issueDescriptionRevisions.revisionNumber} > ${after}`, sql`${issueDescriptionRevisions.revisionNumber} <= ${through}`))
+      .orderBy(asc(issueDescriptionRevisions.revisionNumber)).limit(limit);
+    // Apply exactly the same quarantine rule as comments before exposing bodies.
+    const revisions = req.actor.type === "agent" ? rows.map(redactQuarantinedBodyForHigherTrust) : rows;
+    res.json({ version: 1, issueId: issue.id, companyId: issue.companyId, through,
+      currentRevisionId: issue.descriptionRevisionId, currentRevisionNumber: issue.descriptionRevisionNumber,
+      revisions, nextAfter: rows.length && rows.at(-1)!.revisionNumber < through ? rows.at(-1)!.revisionNumber : null });
+  });
+
   router.get("/issues/:id/heartbeat-context", async (req, res) => {
     const id = req.params.id as string;
     const issue = await getAccessibleResource(req, res, svc.getById(id), "Issue not found");
@@ -7141,6 +7196,7 @@ export function issueRoutes(
     let deduplicationReason: "idempotency_key" | "recent_open_title" | null = null;
     const issue = await svc.create(companyId, {
       ...createBody,
+      provenanceActor: { ...actor, authorizedIssueId: issueId },
       ...(taskBridgeOriginForActor(req) ?? {}),
       id: issueId,
       originRunId: createBody.originRunId ?? actor.runId,
@@ -7325,6 +7381,7 @@ export function issueRoutes(
     }, actor);
     const { issue, parentBlockerAdded } = await svc.createChild(parent.id, {
       ...createBody,
+      provenanceActor: { ...actor, authorizedIssueId: issueId },
       ...(taskBridgeOriginForActor(req) ?? {}),
       id: issueId,
       executionPolicy,
@@ -7500,6 +7557,7 @@ export function issueRoutes(
       }, actor);
       normalizedChildren.push({
         ...child,
+        provenanceActor: { ...actor, authorizedIssueId: childIssueId },
         id: childIssueId,
         executionPolicy,
         ...(sourceTrust ? { sourceTrust } : {}),
@@ -8097,6 +8155,7 @@ export function issueRoutes(
             id,
             {
               ...updateFields,
+              provenanceActor: { ...actor, authorizedIssueId: id },
               actorAgentId: actor.agentId ?? null,
               actorUserId: actor.actorType === "user" ? actor.actorId : null,
             },
@@ -8127,6 +8186,7 @@ export function issueRoutes(
         issue = await db.transaction(async (tx) => {
           const updated = await svc.update(id, {
             ...updateFields,
+            provenanceActor: { ...actor, authorizedIssueId: id },
             actorAgentId: actor.agentId ?? null,
             actorUserId: actor.actorType === "user" ? actor.actorId : null,
           }, tx);
@@ -8137,6 +8197,7 @@ export function issueRoutes(
       } else {
         issue = await svc.update(id, {
           ...updateFields,
+          provenanceActor: { ...actor, authorizedIssueId: id },
           actorAgentId: actor.agentId ?? null,
           actorUserId: actor.actorType === "user" ? actor.actorId : null,
         });
@@ -8571,6 +8632,7 @@ export function issueRoutes(
         runId: actor.runId,
       }, {
         sourceTrust: await sourceTrustForActorWrite(issue, actor),
+        provenanceActor: { ...actor, authorizedIssueId: id },
       });
       await issueReferencesSvc.syncComment(comment.id);
       await externalObjectsSvc.syncCommentSafely(comment.id);
@@ -10195,6 +10257,7 @@ export function issueRoutes(
 
       const sourceTrust = await sourceTrustForActorWrite(currentIssue, actor);
       const commentOptions = {
+        provenanceActor: { ...actor, authorizedIssueId: id },
         authorType: req.body.authorType ?? (actor.actorType === "agent" ? "agent" : "user"),
         presentation: req.body.presentation ?? null,
         metadata: req.body.metadata ?? null,
@@ -10284,6 +10347,7 @@ export function issueRoutes(
         presentation: req.body.presentation ?? null,
         metadata: req.body.metadata ?? null,
         sourceTrust: await sourceTrustForActorWrite(currentIssue, actor),
+        provenanceActor: { ...actor, authorizedIssueId: id },
       });
     }
 

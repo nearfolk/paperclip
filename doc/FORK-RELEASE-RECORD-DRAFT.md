@@ -2,10 +2,9 @@
 
 This is incomplete implementation work under compatibility decision v1, revision
 `4ee71d83-6244-4671-b3f6-a414e2708c11`. It is not an eligible candidate, a live
-receipt, a replacement decision, or an activation instruction. The existing
-release command still uses the rejected legacy evaluator. The new modules are
-deliberately not connected to that command until the metadata adapter and corpus
-migration are complete. All nine independent FAILs remain effective.
+receipt, a replacement decision, or an activation instruction. The producer/adapter continuation is documented in
+[SOURCE-PROVENANCE.md](SOURCE-PROVENANCE.md). The protected command now uses the
+record evaluator; historical authority and full corpus migration remain unresolved. All nine independent FAILs remain effective.
 
 ## Record encoding
 
@@ -42,9 +41,9 @@ the generated ledger is not an automatic semantic classification.
 snapshots: company and actor identity, run binding, immutable positive timestamps,
 complete-history marker, source/body/finding/action matching, independent roles,
 actual assignment activity, and five full minutes after the latest qualifying
-positive. The history marker still needs a production collector that proves
-completeness and rechecks drift. It must not be fabricated from a partial API
-response. The existing CI/scanner and protected merge paths are unchanged.
+positive. The new collector proves retrieval completeness and checks drift using the
+versioned source-history API; the producer has not been deployed. Existing
+CI/scanner checks and final protected merge operations are retained.
 
 ## Concrete source-authentication blocker
 
@@ -70,11 +69,11 @@ solve this. The authenticated CTO continuation run
 `trustPreset` or `sourceTrust` in its context snapshot. `updatedAt` is not a
 description revision: unrelated status/assignment writes also change it.
 
-CTO must identify the existing authenticated metadata source/field that v1 can
-use for these records, or explicitly scope a producer/adapter correction that
-supplies it. No trust fallback or metadata backfill has been performed. The
-offline tests use explicit synthetic standard-trust metadata; the current
-server does not emit that positive envelope. This is a test interface, not a
+CTO scoped the producer/adapter correction in revision
+`2b18c6af-5cb7-4873-81b0-348b8f27f6bc`; its local implementation is documented above.
+Historical source resolution and live prerequisite rollout remain CTO-owned. No trust fallback or metadata backfill has been performed. The
+offline tests now use the real producer shape, including an isolated authenticated
+API-to-guard test. The running server does not yet emit that envelope. This is a test interface, not a
 claim that a live positive is currently obtainable.
 
 ## Evidence and remaining work
@@ -107,11 +106,11 @@ These are bounded comparisons, not a full-suite PASS or a blanket baseline-only
 waiver. They must be bound to the eventual final candidate after source equality
 is verified. No full unchanged application suite was repeated for this draft.
 
-Still required: resolve the authenticated metadata source; finish the collector
-and wire the new evaluator into the protected command; remove legacy positive
-authority/exemptions; bind all original sub-findings to the retraction inventory;
-migrate each inherited historical positive with its negative twins; execute the
-complete frozen corpus against that integration; freeze one candidate; publish
-fresh CI attempts/workflow digests; inspect both QA loads and assign independent
-QA in the same heartbeat as the PR update. CTO retains activation, staged revert
-and deployment recoverability. Nothing here satisfies those operator gates.
+Still required: CTO resolution of historical metadata and trusted prerequisite
+rollout, complete source-authenticated historical positive-control migration,
+independent final-candidate review, fresh CI for any pushed head, and CTO-owned
+recoverability. The producer, complete-history collector, record evaluator wiring,
+and original sub-finding inventory are implemented locally; this is a producer
+checkpoint, not a corrected eligible release candidate. New application changes
+require fresh paired comparisons; the starting-head results above are historical
+evidence only. All nine FAILs and activation restrictions remain effective.

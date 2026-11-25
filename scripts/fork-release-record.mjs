@@ -99,17 +99,28 @@ export function authenticateRecord(source, { companyId, actors, runs, nowMs }) {
   const actorId = source.authorAgentId ?? source.authorUserId;
   const actor = actors.find(a => a.id === actorId && a.actorType === type && a.companyId === companyId);
   if (!actor || !actor.role) fail('actor resolution');
-  const trust = source.sourceTrust;
-  // No default for absent standard-trust metadata. Promoted/copied artifacts do
-  // not become decisions by the original author. They need a fresh real comment.
-  if (!trust || trust.preset !== 'standard' || trust.disposition !== 'promoted'
-    || trust.promotedFrom || trust.sourceIssueId !== source.issueId) fail('sourceTrust');
+  const p = source.sourceProvenance;
+  if (!p || p.version !== 1 || p.origin !== 'native' || source.sourceTrust != null
+    || p.authorization?.version !== 1 || p.authorization.kind !== 'issue-write' || p.authorization.issueId !== source.issueId
+    || p.companyId !== companyId || p.issueId !== source.issueId
+    || p.sourceKind !== (source.sourceKind === 'description' ? 'description' : 'comment')
+    || p.sourceId !== (source.revisionId ?? source.id) || p.bodySha256 !== sha256(source.body)
+    || p.actorType !== type || p.actorId !== actorId || p.actorRole !== actor.role || p.createdAt !== source.createdAt
+    || p.trust?.preset !== 'standard' || p.trust.resolverVersion !== 1
+    || p.trust.issueResolution?.kind !== 'standard') fail('sourceProvenance binding/trust');
   if (type === 'agent') {
-    if (!source.createdByRunId || trust.sourceAgentId !== actorId || trust.sourceRunId !== source.createdByRunId) fail('sourceTrust run/author binding');
+    if (!source.createdByRunId || p.runId !== source.createdByRunId || p.trust.membershipId !== null) fail('provenance run/author binding');
     const run = runs.find(r => r.id === source.createdByRunId);
+    const snapshot = p.trust.runSnapshot;
     if (!run || run.agentId !== actorId || run.companyId !== companyId
-      || (run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId) !== source.issueId) fail('createdByRunId attribution');
-    if (!Number.isFinite(Date.parse(run.createdAt)) || Date.parse(run.createdAt) > at) fail('run timestamp');
-  } else if (actor.role !== 'board') fail('user authority');
+      || !snapshot || snapshot.version !== 1 || snapshot.resolverVersion !== 1
+      || snapshot.runId !== run.id || snapshot.agentId !== actorId || snapshot.companyId !== companyId
+      || !snapshot.issueId || snapshot.issueId !== (run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId) || snapshot.resolution?.kind !== 'standard'
+      || canonical(snapshot) !== canonical(run.trustSnapshot)) fail('createdByRunId trust snapshot attribution');
+    if (!Number.isFinite(Date.parse(run.createdAt)) || Date.parse(run.createdAt) > at
+      || !Number.isFinite(Date.parse(snapshot.resolvedAt)) || Date.parse(snapshot.resolvedAt) < Date.parse(run.createdAt)
+      || Date.parse(snapshot.resolvedAt) > at) fail('run timestamp');
+  } else if (actor.role !== 'board' || p.runId !== null || p.trust.runSnapshot !== null
+    || !p.trust.membershipId || !['owner', 'admin', 'operator', 'member'].includes(p.trust.membershipRole)) fail('user authority');
   return { actorId, actorType: type, role: actor.role, at };
 }

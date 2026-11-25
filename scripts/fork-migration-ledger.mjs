@@ -11,9 +11,9 @@ export function buildLedger(snapshots, frozenManifest, supplement) {
   for (const { issue, comments } of snapshots) {
     if (!issue.id || !Array.isArray(comments)) throw new Error('Incomplete ledger snapshot');
     const rows = [{ id: issue.id, issueId: issue.id, sourceKind: 'description', revisionId: issue.descriptionRevisionId ?? null,
-      body: issue.description ?? '', companyId: issue.companyId, authorAgentId: issue.createdByAgentId,
-      authorUserId: issue.createdByUserId, createdAt: issue.createdAt, updatedAt: issue.updatedAt,
-      sourceTrust: issue.sourceTrust }, ...comments];
+      body: issue.description ?? '', companyId: issue.companyId, authorAgentId: null,
+      authorUserId: null, createdAt: null, updatedAt: null,
+      sourceTrust: issue.sourceTrust, sourceProvenance: null }, ...comments];
     for (const source of rows) {
       if (source.issueId !== issue.id || source.companyId !== issue.companyId) throw new Error('Ledger company/source mismatch');
       const findings = inventorySource(source);
@@ -21,7 +21,7 @@ export function buildLedger(snapshots, frozenManifest, supplement) {
       const ninthFindings = supplement.sourceCommentId === source.id ? supplement.findings : [];
       if (!findings.length && !originalFindings.length && !ninthFindings.length) continue;
       const missing = [];
-      if (!source.sourceTrust) missing.push('sourceTrust');
+      if (!source.sourceProvenance) missing.push('sourceProvenance (write-time resolution)');
       if (!source.authorAgentId && !source.authorUserId) missing.push('actual author');
       if (!source.createdAt || !source.updatedAt) missing.push('creation/update timestamps');
       if (source.sourceKind === 'description' && !source.revisionId) missing.push('descriptionRevisionId and revision author');
@@ -45,8 +45,8 @@ export function buildLedger(snapshots, frozenManifest, supplement) {
     frozenManifestSha256: sha256(canonical(frozenManifest)), supplement, sources,
     limitations: ['Conservative potential-restriction inventory; no semantic clearance is inferred.',
       'Current descriptions expose no immutable revision/author metadata. UpdatedAt alone is not a description revision.',
-      'Null sourceTrust cannot be treated as authenticated positive authority.',
-      'Record adapter integration and complete inherited positive-control migration are outstanding.'] };
+      'Absent sourceProvenance cannot be treated as authenticated positive authority.',
+      'The producer is undeployed; historical provenance and positive-control migration require real source evidence.'] };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [liveDir, manifestPath, supplementPath, output] = process.argv.slice(2);

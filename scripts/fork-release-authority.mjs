@@ -9,9 +9,10 @@ const author = s => s.authorAgentId ? `agent:${s.authorAgentId}` : s.authorUserI
 export function snapshotSources(snapshot) {
   const i = snapshot.issue;
   return [
-    { id: i.id, issueId: i.id, companyId: i.companyId, body: i.description ?? '', sourceKind: 'description',
-      revisionId: i.descriptionRevisionId ?? null, authorAgentId: i.createdByAgentId ?? null, authorUserId: i.createdByUserId ?? null,
-      sourceTrust: i.sourceTrust ?? null, createdAt: i.createdAt, updatedAt: i.updatedAt },
+    ...(snapshot.descriptionSources ?? [{ id: i.id, issueId: i.id, companyId: i.companyId,
+      body: i.description ?? '', sourceKind: 'description', revisionId: null,
+      authorAgentId: null, authorUserId: null, sourceProvenance: null,
+      createdAt: null, updatedAt: null }]),
     ...snapshot.comments, ...snapshot.authorityScope,
   ];
 }
@@ -49,6 +50,11 @@ export function evaluateRecordAuthority({ snapshot, identity, actors, runs, cont
   for (const source of sources.values()) {
     const record = source.sourceKind === 'description' ? null : parseRecord(source.body);
     if (!record) { raw.push(source); continue; }
+    // A negative record remains a blocker without positive authority metadata.
+    if (record.kind === 'verdict' && record.result === 'FAIL') {
+      raw.push({ ...source, body: `FAIL\n${source.body}`, recordBody: source.body });
+      continue;
+    }
     const actor = authenticateRecord(source, ctx);
     // Old records never restore current eligibility. Retain an old FAIL below.
     const current = ['repository', 'pr', 'head', 'base', 'manifestDigest'].every(k => record[k] === contract[k])
@@ -91,7 +97,8 @@ export function evaluateRecordAuthority({ snapshot, identity, actors, runs, cont
     const candidates = receipts.filter(r => r.record.source && sourceMatches(original, r.record.source));
     const sourceActor = actors.find(a => `${a.actorType}:${a.id}` === author(source) && a.companyId === companyId);
     const competent = r => {
-      if (!sourceActor || !source.sourceTrust || source.sourceTrust.preset !== 'standard' || source.sourceTrust.disposition !== 'promoted') return false;
+      if (!sourceActor) return false;
+      try { authenticateRecord(original, ctx); } catch { return false; }
       const role = sourceActor.role;
       if (role === 'board' || findings.some(f => f.kind === 'authority' && /\bboard\b/i.test(f.text))) return r.role === 'board';
       if (role === 'ceo' || findings.some(f => f.kind === 'authority' && /\bCEO\b/.test(f.text))) return ['ceo', 'board'].includes(r.role);

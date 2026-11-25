@@ -1,3 +1,4 @@
+import { runTrustSnapshot } from "./source-provenance.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execFile as execFileCallback } from "node:child_process";
@@ -12778,7 +12779,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       parseProjectExecutionWorkspacePolicy(projectContext?.executionWorkspacePolicy),
       isolatedWorkspacesEnabled,
     );
-    const trustPreset = resolveCoreTrustPreset({
+    let trustPreset = resolveCoreTrustPreset({
       companyId: agent.companyId,
       agent: {
         companyId: agent.companyId,
@@ -12797,6 +12798,24 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           }
         : null,
     });
+    // Execution trust is captured once before the adapter can issue writes.
+    // It lives outside mutable wake/context snapshots and is never copied on retry.
+    if (run.trustSnapshot) {
+      if (run.trustSnapshot.version !== 1 || run.trustSnapshot.resolverVersion !== 1
+        || run.trustSnapshot.runId !== run.id || run.trustSnapshot.agentId !== agent.id
+        || run.trustSnapshot.companyId !== agent.companyId
+        || run.trustSnapshot.issueId !== (issueContext?.id ?? null)) {
+        throw new Error("Invalid persisted run trust snapshot");
+      }
+      trustPreset = run.trustSnapshot.resolution as TrustPresetResolution;
+    } else {
+      const snapshot = runTrustSnapshot({ companyId: agent.companyId, agentId: agent.id,
+        runId: run.id, issueId: issueContext?.id ?? null, resolution: trustPreset });
+      const saved = await db.update(heartbeatRuns).set({ trustSnapshot: snapshot })
+        .where(and(eq(heartbeatRuns.id, run.id), isNull(heartbeatRuns.trustSnapshot))).returning();
+      if (saved.length !== 1) throw new Error("Run trust snapshot changed before execution");
+      run = { ...run, trustSnapshot: snapshot };
+    }
     const config = parseObject(agent.adapterConfig);
     const taskSession = taskKey
       ? await getTaskSession(agent.companyId, agent.id, agent.adapterType, taskKey)

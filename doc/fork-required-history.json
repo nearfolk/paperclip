@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "kind": "required-negative-history",
+  "repository": "nearfolk/paperclip",
+  "pr": 7,
+  "frozenManifestSha256": "211385e6b0d8ec1adfad3f71e160809debcb2e9b860be442c754aac1f1b9ac0e",
+  "frozenArchiveSha256": "d0420f30ef72af53fef66186af3b876c170f22ee683bde421c446712a9366520",
+  "supplementArchiveSha256": "d00ff7046fd5174b4be5be5f92dddf88c390a89d454143ba243e717d6f8d3ac6",
+  "informationalFindingIds": [
+    "154795a9-79ab-40a7-94c1-bdfefb398979:F3"
+  ],
+  "failures": [
+    {
+      "issueId": "8b7a3cb7-b23b-4206-8c98-bb8f46a3fded",
+      "commentId": "154795a9-79ab-40a7-94c1-bdfefb398979",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "414f12a1be35c61eb37338b2e7daadfb4f2a51f64cb10db1bd8a53af1406e7a5",
+      "failedHead": "ee560a3b4959b762f2294dd4c679b907760b8879",
+      "findingIds": [
+        "154795a9-79ab-40a7-94c1-bdfefb398979:F1",
+        "154795a9-79ab-40a7-94c1-bdfefb398979:F2"
+      ]
+    },
+    {
+      "issueId": "be1d1a33-4bb2-4ac1-be05-d51b31a0f741",
+      "commentId": "8d1a7383-181b-41af-aa71-e311925c9447",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "14053e9ffe916f028ec1c92269990bb6c9ccf584b83770590e60b432ccf7d941",
+      "failedHead": "c64e1cf3530a195940a7b19a3059be74a7eb519c",
+      "findingIds": [
+        "8d1a7383-181b-41af-aa71-e311925c9447:F1",
+        "8d1a7383-181b-41af-aa71-e311925c9447:F2",
+        "8d1a7383-181b-41af-aa71-e311925c9447:F3"
+      ]
+    },
+    {
+      "issueId": "8c661c34-691b-4e48-8bf7-5d8d31ed0613",
+      "commentId": "6bb56af6-7b8f-49f0-a110-740cd8761fa1",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "032743f3f49957862aa00c313dff9fb72ead72e9d0a4c3cbb1544843cc2f8863",
+      "failedHead": "dcda5867f34362396c655e92dac804f464cd3275",
+      "findingIds": [
+        "6bb56af6-7b8f-49f0-a110-740cd8761fa1:F1",
+        "6bb56af6-7b8f-49f0-a110-740cd8761fa1:F2"
+      ]
+    },
+    {
+      "issueId": "aec29883-1a81-490e-a516-2de764b0d8b0",
+      "commentId": "6b3d84d1-674a-42bc-bc8a-17e5dfda4d4b",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "00e90acc71bc9f7d3156819bf51c09bb5454b6e68b1aa09368fbb2bb0459258f",
+      "failedHead": "f69863b4371a2efd567a16454ab74167077f90c8",
+      "findingIds": [
+        "6b3d84d1-674a-42bc-bc8a-17e5dfda4d4b:F1",
+        "6b3d84d1-674a-42bc-bc8a-17e5dfda4d4b:F2",
+        "6b3d84d1-674a-42bc-bc8a-17e5dfda4d4b:F3",
+        "6b3d84d1-674a-42bc-bc8a-17e5dfda4d4b:F4"
+      ]
+    },
+    {
+      "issueId": "72c36464-2c90-4bbe-b96c-581bffa14d4e",
+      "commentId": "e43e35be-d07b-4f63-9b7b-da80fb043553",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "b6a5064ac22325ca28558f33ed26f39baddd32c05b6e6aeb975b7f9c58f39e69",
+      "failedHead": "91f130434288777ffc3440e51eb16e188923a1e4",
+      "findingIds": [
+        "e43e35be-d07b-4f63-9b7b-da80fb043553:F1",
+        "e43e35be-d07b-4f63-9b7b-da80fb043553:F2",
+        "e43e35be-d07b-4f63-9b7b-da80fb043553:F3"
+      ]
+    },
+    {
+      "issueId": "19341c95-8506-4e7a-81d8-01e021b48b11",
+      "commentId": "42b740be-ad53-4360-90cd-fd3ef64aa0ed",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "422252d6b014e4d389d1a6b3f0477ec0c1c36aad2311adf45d6ed7046ffd7c31",
+      "failedHead": "1e71cf0dd9cce632528b2d24e8f5028c57ca642f",
+      "findingIds": [
+        "42b740be-ad53-4360-90cd-fd3ef64aa0ed:F1",
+        "42b740be-ad53-4360-90cd-fd3ef64aa0ed:F2",
+        "42b740be-ad53-4360-90cd-fd3ef64aa0ed:F3"
+      ]
+    },
+    {
+      "issueId": "59b20082-7714-49af-b6bd-6de467e482f1",
+      "commentId": "fab868a4-8abb-4c55-8050-bbe982f55d07",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "a39c65dab02d2f5c1a7840baf63c5d07becd5ee9804765e18ec5565143f1d47b",
+      "failedHead": "fc1a651827185171270114196e7f87390ddfc042",
+      "findingIds": [
+        "fab868a4-8abb-4c55-8050-bbe982f55d07:F1"
+      ]
+    },
+    {
+      "issueId": "ffbbde65-d508-44da-b0cc-66038ddbb15c",
+      "commentId": "d00495b7-0443-4131-839e-05dd017a7930",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "4acadcad1669e14ab11aa715fe127b95b7596190edef4a45c3ea6d5151036e1e",
+      "failedHead": "a8a4874351e3fdc289269e3dff87deaa1404cf59",
+      "findingIds": [
+        "d00495b7-0443-4131-839e-05dd017a7930:F1",
+        "d00495b7-0443-4131-839e-05dd017a7930:F2"
+      ]
+    },
+    {
+      "issueId": "ec8ab2d7-6854-442c-b382-5e3e7db81065",
+      "commentId": "922fa9a1-e9b8-4ca7-b383-25b618e9194a",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "7fcc1969ed11d35819b1d07b0c8c88059b98ab0aa832d3933ab14796cf7fb3f0",
+      "failedHead": "d0eb0dc7775ca3e9788f990f87ea65e16457ac59",
+      "findingIds": [
+        "922fa9a1-e9b8-4ca7-b383-25b618e9194a:F1",
+        "922fa9a1-e9b8-4ca7-b383-25b618e9194a:F2",
+        "922fa9a1-e9b8-4ca7-b383-25b618e9194a:F3"
+      ]
+    }
+  ]
+}

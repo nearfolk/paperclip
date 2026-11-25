@@ -1,5 +1,12 @@
 # Protected activation in the company fork
 
+> Current producer/record integration: [SOURCE-PROVENANCE.md](SOURCE-PROVENANCE.md).
+> The protected command now requires versioned authenticated records and complete
+> source histories. The prose receipt/diagnostic behavior documented below is
+> retained as historical regression context only; it cannot confer live eligibility.
+> All nine FAILs and the undeployed-producer/historical-metadata blockers persist.
+
+
 This command applies only to `nearfolk/paperclip`, targeting `master`. It adapts
 the company product's ticket-authority guard without changing the product repo.
 It does not install branch protection. `master` is currently unprotected; the

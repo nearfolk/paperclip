@@ -1,7 +1,11 @@
 #!/usr/bin/env node
+import { assertRequiredFailureHistory } from "./fork-required-history.mjs";
+import { collectSourceTicket } from "./fork-source-adapter.mjs";
+import { evaluateRecordAuthority, snapshotSources } from "./fork-release-authority.mjs";
+import { canonical } from "./fork-release-record.mjs";
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseContract, evaluateForkTickets, evaluateForkGithub, REPOSITORY } from './fork-gate-policy.mjs';
+import { parseContract, evaluateForkGithub, REPOSITORY } from './fork-gate-policy.mjs';
 
 function command(bin, args, input) {
   try { return execFileSync(bin, args, { encoding: 'utf8', input, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }); }
@@ -39,21 +43,7 @@ async function paperclip(path, cfg) {
   return JSON.parse(data);
 }
 export async function ticket(reference, cfg) {
-  const ref = encodeURIComponent(reference);
-  const [issue, comments, activity, interactions] = await Promise.all([
-    paperclip(`/issues/${ref}`, cfg), paperclip(`/issues/${ref}/comments`, cfg),
-    paperclip(`/issues/${ref}/activity`, cfg), paperclip(`/issues/${ref}/interactions`, cfg),
-  ]);
-  if (!Array.isArray(issue.ancestors) || !Array.isArray(comments) || !Array.isArray(activity) || !Array.isArray(interactions)) throw new Error('Authoritative ticket history unavailable');
-  const authorityScope = [];
-  for (const ancestor of issue.ancestors) {
-    if (!ancestor.id) throw new Error('Ancestor identity unavailable');
-    const a = await paperclip(`/issues/${encodeURIComponent(ancestor.id)}`, cfg);
-    const c = await paperclip(`/issues/${encodeURIComponent(ancestor.id)}/comments`, cfg);
-    if (!Array.isArray(c)) throw new Error('Ancestor history unavailable');
-    authorityScope.push({ body: a.description, authorAgentId: a.createdByAgentId, createdAt: a.createdAt, updatedAt: a.updatedAt, sourceIssueId: a.id, sourceIssueIdentifier: a.identifier, sourceKind: 'issue_description' }, ...c.map(x => ({ ...x, sourceIssueId: a.id })));
-  }
-  return { issue, comments, activity, interactions, authorityScope };
+  return collectSourceTicket(reference, path => paperclip(path, cfg));
 }
 function latestRun(path, head) {
   const runs = paged(`actions/workflows/${path}/runs?head_sha=${head}&per_page=100`, 'workflow_runs')
@@ -84,16 +74,46 @@ function github(contract) {
 export async function verify(args, cfg = config()) {
   const snapshot = await ticket(args.qaTicket, cfg);
   const contract = parseContract(snapshot.issue, args.head, args.pr);
+  if (contract.recordVersion !== 1 || !/^[a-f0-9]{40}$/.test(contract.base ?? '')
+    || !/^[a-f0-9]{64}$/.test(contract.manifestDigest ?? '')
+    || contract.requiredVerdicts.some(v => !v.ticketId || !v.reviewerId || v.role !== 'team'))
+    throw new Error('Authenticated record contract required');
   const identity = await paperclip('/agents/me', cfg);
   if (identity.id !== cfg.operator || !Array.isArray(identity.chainOfCommand)) throw new Error('Operator identity unavailable');
-  const actors = [identity, ...identity.chainOfCommand];
+  const agents = await paperclip(`/companies/${encodeURIComponent(identity.companyId)}/agents`, cfg);
+  if (!Array.isArray(agents)) throw new Error('Actor roster unavailable');
+  const actorFields = list => list.map(a => ({ id: a.id, role: a.role, companyId: a.companyId, actorType: 'agent' })).sort((a, b) => a.id.localeCompare(b.id));
+  const actors = actorFields(agents);
   const [histories, required, implementation] = await Promise.all([
     Promise.all(contract.failureHistoryTickets.map(ref => ticket(ref, cfg))),
-    Promise.all(contract.requiredVerdicts.map(v => ticket(v.ticket, cfg))),
+    Promise.all(contract.requiredVerdicts.map(v => ticket(v.ticketId, cfg))),
     ticket(contract.implementationTicket, cfg),
   ]);
-  const qa = evaluateForkTickets({ snapshot, identity, actors, contract, histories, required, implementation, nowMs: Date.now() });
+  assertRequiredFailureHistory(contract, histories);
+  const sources = [snapshot, implementation, ...histories, ...required].flatMap(snapshotSources);
+  const runs = await Promise.all([...new Set(sources.map(s => s.createdByRunId).filter(Boolean))]
+    .map(id => paperclip(`/heartbeat-runs/${encodeURIComponent(id)}`, cfg)));
+  // Board authority comes from explicit write-time membership evidence, never
+  // onBehalfOfUserId or a user name in the comment body.
+  for (const s of sources) if (s.authorUserId && s.sourceProvenance?.actorType === 'user'
+    && s.sourceProvenance.actorId === s.authorUserId && s.sourceProvenance.companyId === identity.companyId
+    && s.sourceProvenance.actorRole === 'board' && ['owner', 'admin', 'operator', 'member'].includes(s.sourceProvenance.trust?.membershipRole)
+    && s.sourceProvenance.trust?.membershipId) {
+    if (!actors.some(a => a.id === s.authorUserId && a.actorType === 'user'))
+      actors.push({ id: s.authorUserId, actorType: 'user', role: 'board', companyId: identity.companyId });
+  }
+  const qa = evaluateRecordAuthority({ snapshot, identity, actors, runs, contract, histories, required, implementation, nowMs: Date.now() });
+  // Actor/run metadata is authenticated too and must remain coherent during collection.
+  if (canonical(actorFields(agents)) !== canonical(actorFields(await paperclip(`/companies/${encodeURIComponent(identity.companyId)}/agents`, cfg))))
+    throw new Error('Actor roster changed');
+  for (const run of runs) {
+    const fresh = await paperclip(`/heartbeat-runs/${encodeURIComponent(run.id)}`, cfg);
+    if (canonical([fresh.agentId, fresh.companyId, fresh.trustSnapshot, fresh.contextSnapshot?.issueId ?? fresh.contextSnapshot?.taskId])
+      !== canonical([run.agentId, run.companyId, run.trustSnapshot, run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId]))
+      throw new Error('Run authority metadata changed');
+  }
   const state = github(contract);
+  if (state.master !== contract.base || state.pr.baseRefOid !== contract.base) throw new Error('Receipt base is not fresh master');
   const evaluation = evaluateForkGithub(state);
   return { qa, contract, state, evaluation };
 }

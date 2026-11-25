@@ -1457,6 +1457,13 @@ describeEmbeddedPostgres("low-trust red-team HTTP route regression suite", () =>
 
       expect(run).not.toBeNull();
       await waitFor(() => gateway.getAgentPayloads().length === 1, 30_000);
+      const executedRun = await heartbeat.getRun(run!.id);
+      expect(executedRun?.trustSnapshot).toMatchObject({
+        version: 1, resolverVersion: 1, runId: run!.id,
+        companyId: fixture.agents.standard.companyId, agentId: fixture.agents.standard.id,
+        issueId: fixture.issues.reviewRoot.id,
+        resolution: { kind: "standard" },
+      });
       const payload = gateway.getAgentPayloads()[0] ?? {};
       // The gateway rejects unknown root params, so the wake context rides in the
       // generated message rather than a top-level `paperclip` field.

@@ -65,6 +65,7 @@ export interface GitWorktreeBranchIncoherenceEvidence {
 }
 
 export interface HeartbeatRun {
+  trustSnapshot?: import("../source-provenance.js").RunTrustSnapshot | null;
   id: string;
   companyId: string;
   agentId: string;

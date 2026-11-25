@@ -126,6 +126,7 @@ export async function resolveActorSourceTrustForIssue(input: {
             companyId: heartbeatRuns.companyId,
             agentId: heartbeatRuns.agentId,
             contextSnapshot: heartbeatRuns.contextSnapshot,
+            trustSnapshot: heartbeatRuns.trustSnapshot,
           })
           .from(heartbeatRuns)
           .where(and(eq(heartbeatRuns.id, input.actor.runId), eq(heartbeatRuns.companyId, input.issue.companyId)))
@@ -141,6 +142,8 @@ export async function resolveActorSourceTrustForIssue(input: {
       agentId: input.actor.agentId,
     });
   }
+
+  if (run?.trustSnapshot?.resolution.kind === "denied") throw forbidden("Run trust was denied at execution");
 
   const runContext = readObject(run?.contextSnapshot);
   const runExecutionPolicy = readObject(runContext?.executionPolicy);
@@ -164,7 +167,7 @@ export async function resolveActorSourceTrustForIssue(input: {
   if (resolution.kind === "denied") {
     throw forbidden(resolution.detail);
   }
-  if (resolution.kind !== "low_trust_review") return null;
+  if (resolution.kind !== "low_trust_review" && run?.trustSnapshot?.resolution.kind !== "low_trust_review") return null;
   return buildLowTrustSourceTrust({
     issueId: input.issue.id,
     runId: input.actor.runId,
