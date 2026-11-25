@@ -121,7 +121,7 @@ exact `base`, `manifestDigest`, and required-team declarations using `ticketId`.
 All issue references in the contract are immutable UUIDs. Every receipt must name
 that exact head/base, gate, manifest, action and source/finding binding.
 
-`doc/fork-required-history.json` inventories all nine original FAILs and their
+`doc/fork-required-history.json` inventories all nine original FAILs, the LIV-11662 producer FAIL, and their
 body hashes and release-blocking finding IDs. It references the unchanged frozen
 corpus and ninth supplement. This is minimum negative history, not an exemption
 list. Omitting/changing a source blocks the command. The first verdict's F3 is
@@ -137,3 +137,16 @@ description revisions are not repaired by this migration. They remain explicit
 in the regenerated ledger. Frozen corpus bytes and old application comparison
 logs are preserved; neither offline fixtures nor equal base/candidate failures
 constitute acceptance. No fabricated live receipts are posted.
+
+## LIV-11662 producer checkpoint corrections
+
+The structured evaluator now parses every description revision for negative
+records. A canonical FAIL remains blocking even without source provenance;
+description records cannot supply positive verdicts, retractions or clearances.
+The producer requires the immutable execution root to match the persisted run
+context before emitting standard provenance. Inconsistent or missing roots
+remain unknown; an authorized child target may still differ from that root.
+The independent reproductions and child/username controls are retained as
+regression tests. The required history inventory now also preserves the
+LIV-11662 verdict and both findings. None of the ten FAIL verdicts is retracted
+by these author corrections. Historical and deployment prerequisites persist.

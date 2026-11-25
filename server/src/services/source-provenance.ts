@@ -73,7 +73,8 @@ export async function produceSourceProvenance(input: {
         if (snapshot?.resolution.kind === "denied") throw forbidden("Denied run trust snapshot");
         // A run may write an authorized child issue. Bind the target to the
         // route's authorization, while keeping the immutable execution root.
-        if (authorized && snapshot?.issueId) {
+        const executionRoot = run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId;
+        if (authorized && snapshot?.issueId && snapshot.issueId === executionRoot) {
           if (snapshot.resolution.kind === "standard" && issueResolution.kind === "standard") preset = "standard";
           else if (snapshot.resolution.kind === "low_trust_review" || issueResolution.kind === "low_trust_review") preset = "low_trust_review";
         }

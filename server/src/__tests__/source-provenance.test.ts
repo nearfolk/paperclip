@@ -1,3 +1,5 @@
+import os from "node:os";
+import { instanceSettingsService } from "../services/instance-settings.js";
 import { randomUUID } from "node:crypto";
 import express from "express";
 import request from "supertest";
@@ -83,6 +85,35 @@ suite("write-time provenance API and immutable description history", () => {
     expect(res.body.descriptionRevisionNumber).toBe(1);
     expect(res.body.descriptionProvenance).toMatchObject({ actorId: agentId, runId, trust: { preset: "standard" },
       authorization: { issueId: res.body.id } });
+  });
+  it("independent: native child API binds the actual authorized child and root", async () => {
+    const r = await request(app).post(`/api/issues/${issueId}/children`).set("Authorization", `Bearer ${token}`)
+      .send({ title: "Independent child", description: "Child bytes", assigneeAgentId: agentId, status: "todo" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const child = r.body.issue ?? r.body;
+    expect(child.descriptionProvenance).toMatchObject({ actorId: agentId, runId,
+      authorization: { issueId: child.id }, trust: { preset: "standard", runSnapshot: { issueId } } });
+  });
+  it("independent: complete source history preserves username redaction", async () => {
+    const settings = instanceSettingsService(db);
+    await settings.updateGeneral({ censorUsernameInLogs: true });
+    try {
+      const username = os.userInfo().username;
+      const [c] = await db.insert(issueComments).values({ companyId, issueId, authorAgentId: agentId,
+        body: `/Users/${username}/private-review-path` }).returning();
+      const h = await get(`/issues/${issueId}/source-history`);
+      expect(h.status).toBe(200);
+      expect(h.body.comments.find((row: any) => row.id === c.id).body).not.toContain(username);
+    } finally { await settings.updateGeneral({ censorUsernameInLogs: false }); }
+  });
+  it("independent: producer must not mark a mismatched execution root standard", async () => {
+    const id = randomUUID();
+    await db.insert(heartbeatRuns).values({ id, companyId, agentId, status: "running", contextSnapshot: { issueId },
+      trustSnapshot: runTrustSnapshot({ companyId, agentId, runId: id, issueId: randomUUID(),
+        resolution: resolveCoreTrustPreset({ companyId }) }) });
+    const p = await produceSourceProvenance({ db, issue: await context(), actor: { ...actor(), runId: id },
+      sourceKind: "comment", sourceId: randomUUID(), body: "Mismatched root", createdAt: new Date() });
+    expect(p?.trust.preset).not.toBe("standard");
   });
   it("rejects client provenance and author overrides before schema stripping", async () => {
     for (const field of ["sourceProvenance", "createdByRunId", "authorAgentId", "descriptionRevisionId", "provenanceActor"]) {

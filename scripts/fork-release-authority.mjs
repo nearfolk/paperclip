@@ -48,13 +48,16 @@ export function evaluateRecordAuthority({ snapshot, identity, actors, runs, cont
   const raw = [];
   const duplicates = new Set();
   for (const source of sources.values()) {
-    const record = source.sourceKind === 'description' ? null : parseRecord(source.body);
+    const record = parseRecord(source.body);
     if (!record) { raw.push(source); continue; }
     // A negative record remains a blocker without positive authority metadata.
     if (record.kind === 'verdict' && record.result === 'FAIL') {
       raw.push({ ...source, body: `FAIL\n${source.body}`, recordBody: source.body });
       continue;
     }
+    // Every immutable revision preserves negative records. Description records
+    // cannot supply positive verdicts, retractions or clearances.
+    if (source.sourceKind === 'description') { raw.push(source); continue; }
     const actor = authenticateRecord(source, ctx);
     // Old records never restore current eligibility. Retain an old FAIL below.
     const current = ['repository', 'pr', 'head', 'base', 'manifestDigest'].every(k => record[k] === contract[k])

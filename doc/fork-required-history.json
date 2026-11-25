@@ -113,6 +113,17 @@
         "922fa9a1-e9b8-4ca7-b383-25b618e9194a:F2",
         "922fa9a1-e9b8-4ca7-b383-25b618e9194a:F3"
       ]
+    },
+    {
+      "issueId": "a5e818e6-2445-43b8-926c-15202929a168",
+      "commentId": "57a2081d-0f43-4842-b9e6-68ce0a1b7e68",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "f1ff1b9fb28bbff407244e7bbd043e8ac5338457f829ec2a69c19cfff17505f4",
+      "failedHead": "8e2ec5c9678c4f4fc039de88e74a5a3cbb6e6e0e",
+      "findingIds": [
+        "57a2081d-0f43-4842-b9e6-68ce0a1b7e68:F1",
+        "57a2081d-0f43-4842-b9e6-68ce0a1b7e68:F2"
+      ]
     }
   ]
 }
