@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import http2 from "node:http2";
 import net from "node:net";
 import { duplexPair, type Duplex } from "node:stream";
@@ -9,6 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
+import { readControlPlaneIntents } from "./control-plane-intents.js";
 import { getSandboxDuplexGatewayCodecSource } from "./sandbox-callback-bridge.js";
 import {
   createBridgeBodyReservation,
@@ -3238,6 +3240,126 @@ describe("sandbox adapter execution targets", () => {
       stream.once("error", (error) => reject(error));
       if (body.length > 0) stream.end(body);
       else if (!stream.writableEnded) stream.end();
+    });
+  }
+
+  for (const mode of ["queue_v1", "http2_v1"] as const) {
+    describe(`${mode} durable mutation response budget`, () => {
+      const cases = [
+        { status: 200, withLocation: false },
+        { status: 503, withLocation: false },
+        ...[301, 302, 303, 307, 308].flatMap((status) => [
+          { status, withLocation: true },
+          { status, withLocation: false },
+        ]),
+      ];
+      it.each(cases)("contains $status (Location: $withLocation) across recreation", async ({ status, withLocation }) => {
+        const rootDir = await mkdtemp(path.join(os.tmpdir(), "bridge-redirect-"));
+        cleanupDirs.push(rootDir);
+        const observed: Array<{ method?: string; url?: string; body: string; auth?: string; runId?: string }> = [];
+        const api = createServer(async (req, res) => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.from(chunk));
+          observed.push({
+            method: req.method, url: req.url, body: Buffer.concat(chunks).toString(),
+            auth: req.headers.authorization,
+            runId: req.headers["x-paperclip-run-id"] as string | undefined,
+          });
+          res.writeHead(status, withLocation ? { location: "/api/issues/replayed/comments" } : {});
+          res.end("synthetic upstream response");
+        });
+        await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+        const address = api.address() as { port: number };
+        const sessionRef: { current: http2.ClientHttp2Session | null } = { current: null };
+        let bridgeToken = "";
+        const runner = mode === "http2_v1"
+          ? makeHttp2SelectionRunner((ctx) => {
+              bridgeToken = ctx.bridgeToken;
+              ctx.emitReady();
+              sessionRef.current = ctx.connectHttp2();
+            }).runner
+          : createLocalSandboxRunner();
+        const target: AdapterSandboxExecutionTarget = {
+          kind: "remote", transport: "sandbox", providerKey: "e2b",
+          environmentId: "env-1", leaseId: "lease-1", remoteCwd: rootDir, runner,
+          timeoutMs: 30_000, effectiveCapabilities: duplexCapabilities(mode === "http2_v1"),
+        };
+        const input = {
+          runId: randomUUID(), target, runtimeRootDir: path.join(rootDir, "runtime"),
+          adapterKey: "codex", hostApiToken: "synthetic-host-token",
+          hostApiUrl: `http://127.0.0.1:${address.port}`,
+          enableSandboxDuplexBridge: mode === "http2_v1",
+        };
+        let bridge: Awaited<ReturnType<typeof startAdapterExecutionTargetPaperclipBridge>> = null;
+        const body = JSON.stringify({ body: "synthetic-mutation-canary" });
+        const isRedirect = status >= 300 && status < 400;
+        try {
+          bridge = await startAdapterExecutionTargetPaperclipBridge(input);
+          for (let attempt = 0; attempt < 3; attempt++) {
+            if (attempt === 2) {
+              sessionRef.current?.close();
+              await bridge?.stop();
+              // The run identity and instance storage are deliberately unchanged.
+              bridge = await startAdapterExecutionTargetPaperclipBridge(input);
+            }
+            expect(bridge?.env.PAPERCLIP_API_BRIDGE_MODE).toBe(mode);
+            const headers = {
+              authorization: `Bearer ${mode === "http2_v1" ? bridgeToken : bridge!.env.PAPERCLIP_API_KEY}`,
+              "content-type": "application/json",
+              "x-paperclip-run-id": "untrusted-run-id",
+            };
+            const response = mode === "http2_v1"
+              ? await http2TestRequest(sessionRef.current!, {
+                  method: "POST", path: "/api/issues/original/comments", headers, body: Buffer.from(body),
+                })
+              : await (async () => {
+                  // Default redirect following also proves no Location escapes
+                  // to a caller that would otherwise automatically replay it.
+                  const result = await fetch(`${bridge!.env.PAPERCLIP_API_URL}/api/issues/original/comments`, {
+                    method: "POST", headers, body,
+                  });
+                  return { status: result.status, headers: Object.fromEntries(result.headers), body: Buffer.from(await result.arrayBuffer()) };
+                })();
+            if (status !== 200 && attempt === 2) {
+              expect(response.status).toBe(409);
+              expect(JSON.parse(response.body.toString())).toMatchObject({
+                error: "control_plane_write_budget_exhausted", retryable: false,
+              });
+            } else if (isRedirect) {
+              expect(response.status).toBe(mode === "queue_v1" ? 409 : 504);
+              expect(response.headers["x-paperclip-bridge-outcome"]).toBe("indeterminate");
+              expect(response.headers.location).toBeUndefined();
+              expect(JSON.parse(response.body.toString())).toEqual({
+                error: "control_plane_mutation_redirect", outcome: "indeterminate", retryable: false,
+              });
+            } else {
+              expect(response.status).toBe(status);
+              expect(response.body.toString()).toBe("synthetic upstream response");
+            }
+            expect(observed).toHaveLength(status === 200 ? attempt + 1 : Math.min(attempt + 1, 2));
+            // Failure markers are readable immediately and retain no payload,
+            // credentials or redirect destination. Successful calls free slots.
+            const intents = await readControlPlaneIntents();
+            expect(intents).toHaveLength(status === 200 ? 0 : Math.min(attempt + 1, 2));
+            for (const { intent } of intents) {
+              expect(intent).toMatchObject({ runId: input.runId, kind: "transport" });
+              expect(Object.keys(intent).sort()).toEqual(status === 503
+                ? ["id", "kind", "runId", "status"] : ["id", "kind", "runId"]);
+            }
+          }
+          for (const request of observed) {
+            expect(request).toEqual({
+              method: "POST", url: "/api/issues/original/comments", body,
+              auth: "Bearer synthetic-host-token", runId: input.runId,
+            });
+          }
+        } finally {
+          sessionRef.current?.close();
+          await bridge?.stop();
+          api.closeAllConnections();
+          await new Promise<void>((resolve) => api.close(() => resolve()));
+        }
+      }, 30_000);
     });
   }
 

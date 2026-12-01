@@ -4335,6 +4335,9 @@ export async function startAdapterExecutionTargetPaperclipBridge(input: {
       method,
       headers,
       signal: forwardSignal,
+      // An unsafe request may already have committed before a redirect. Never
+      // resend its body or let a redirect bypass the host route/auth boundary.
+      redirect: isSafeBridgeMethod(method) ? "follow" : "manual",
     };
     if (method !== "GET" && method !== "HEAD" && request.body !== undefined) {
       forwardInit.body = request.body as BodyInit;
@@ -4351,7 +4354,7 @@ export async function startAdapterExecutionTargetPaperclipBridge(input: {
       await ticket?.fail();
       throw new Error("control_plane_transport_failure");
     }
-    if (response.status >= 400) await ticket?.fail(response.status);
+    if (!response.ok) await ticket?.fail(response.status);
     if (emitDebugLog) {
       await onLog(
         "stdout",
@@ -4419,7 +4422,24 @@ export async function startAdapterExecutionTargetPaperclipBridge(input: {
         ),
       };
     }
-    if (response.status < 400) await ticket?.succeed();
+    if (!isSafeBridgeMethod(method) && response.status >= 300 && response.status < 400) {
+      // Keep the failed slot charged, including redirects without Location.
+      // Do not expose Location to a client that might follow it itself. Reuse
+      // the unknown-outcome contract (mapped to 409 by the sandbox gateway).
+      return {
+        status: 504,
+        headers: {
+          "content-type": "application/json",
+          "x-paperclip-bridge-outcome": "indeterminate",
+        },
+        body: Buffer.from(JSON.stringify({
+          error: "control_plane_mutation_redirect",
+          outcome: "indeterminate",
+          retryable: false,
+        })),
+      };
+    }
+    if (response.ok) await ticket?.succeed();
     const commentMarker = postedIssueCommentLogMarker(method, request.path, response.status, responseBody);
     if (commentMarker) await onLog("stdout", commentMarker);
     return {
