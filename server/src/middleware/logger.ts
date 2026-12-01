@@ -1,3 +1,4 @@
+import { authenticationFailureMetadata } from "../services/authentication-route-metadata.js";
 import { issueWriteRoute } from "../services/control-plane-route.js";
 import pino from "pino";
 import type { Logger } from "pino";
@@ -64,7 +65,7 @@ function isPrivateWebhook(req: {
 }
 
 function isContentFreeRequest(req: { method?: string; originalUrl?: unknown; url?: unknown }) {
-  return isPrivateWebhook(req) || Boolean(issueWriteRoute(req.method ?? "GET", requestClassificationUrl(req) ?? ""));
+  return Boolean(authenticationFailureMetadata(req)) || isPrivateWebhook(req) || Boolean(issueWriteRoute(req.method ?? "GET", requestClassificationUrl(req) ?? ""));
 }
 
 function requestLogUrl(req: {
@@ -72,6 +73,8 @@ function requestLogUrl(req: {
   originalUrl?: unknown;
   url?: unknown;
 }) {
+  const authenticationFailure = authenticationFailureMetadata(req);
+  if (authenticationFailure) return authenticationFailure.route;
   if (issueWriteRoute(req.method ?? "GET", requestClassificationUrl(req) ?? "")) return "/api/issues/:resource";
   return isPrivateWebhook(req)
     ? "/api/chat-webhooks/:publicId/:provider"
@@ -81,8 +84,15 @@ function requestLogUrl(req: {
 export function createHttpLogger(baseLogger: Logger) {
   return pinoHttp({
     logger: baseLogger,
+    // Do not cache request paths/headers in child bindings before authentication
+    // has resolved. Serialize the request at completion with the final policy.
+    quietReqLogger: true,
+    quietResLogger: true,
+    customSuccessObject(req, _res, value) { return { ...value, req }; },
     serializers: {
-      req(req: Record<string, unknown> & { url?: unknown }) {
+      req(req: Record<string, unknown> & { url?: unknown; raw?: object }) {
+        const authenticationFailure = req.raw && authenticationFailureMetadata(req.raw);
+        if (authenticationFailure) return { id: req.id, ...authenticationFailure };
         if (
           isContentFreeRequest({
             method: typeof req.method === "string" ? req.method : undefined,
@@ -155,9 +165,10 @@ export function createHttpLogger(baseLogger: Logger) {
       return isContentFreeRequest(req)
         ? {
             ...value,
-            err: { type: "Error", message: isPrivateWebhook(req) ? "Chat webhook request failed" : "Issue mutation request failed" },
+            req,
+            err: { type: "Error", message: authenticationFailureMetadata(req) ? "Authentication request failed" : isPrivateWebhook(req) ? "Chat webhook request failed" : "Issue mutation request failed" },
           }
-        : value;
+        : { ...value, req };
     },
     customProps(req, res) {
       if (res.statusCode >= 400) {

@@ -424,11 +424,11 @@ export class PaperclipRunnerToolAuthority {
             }));
           }
         },
-        afterTransport: async (error) => {
+        afterTransport: async (failure) => {
           if (!transportReservation) return;
           await withControlPlaneStorage(this.binding, () => settleControlPlaneWrite(this.db, {
             ...this.binding, reservationId: transportReservation!,
-            ...(error ? { failure: classifyControlPlaneFailure({ error, code: "api_transport_failure" }) } : {}),
+            ...(failure ? { failure: classifyControlPlaneFailure(failure) } : {}),
           }), transportReservation);
         },
         readFile: (file) => this.#readApiFile(file),

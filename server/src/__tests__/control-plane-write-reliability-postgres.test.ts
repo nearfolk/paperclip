@@ -229,6 +229,76 @@ describe("validated write and incident durability", () => {
     } finally { fetcher.mockRestore(); }
   });
 
+  it.each([503, 408, 302, 307, 400, "timeout", "body-failure", "invalid-json"] as const)(
+    "durably charges native upstream %s across new authorities without replay",
+    async (failure) => {
+      const s = await seed();
+      await db.update(heartbeatRuns).set({ runtimeMode: "native" }).where(eq(heartbeatRuns.id, s.runId));
+      await db.update(issues).set({ executionRunId: s.runId, workMode: "standard" }).where(eq(issues.id, s.issueId));
+      vi.stubEnv("PAPERCLIP_RUNNER_API_TOOLS_ENABLED", "true");
+      vi.stubEnv("PAPERCLIP_RUNNER_API_TOOLS_COMPANY_IDS", s.companyId);
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        expect(init?.redirect).toBe("manual");
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        if (failure === "timeout") throw new DOMException("synthetic-upstream-canary", "TimeoutError");
+        if (failure === "body-failure") return new Response(new ReadableStream({
+          start(controller) { controller.error(new Error("synthetic-upstream-canary")); },
+        }), { headers: { "content-type": "text/plain" } });
+        return new Response("synthetic-upstream-canary", {
+          status: typeof failure === "number" ? failure : 200,
+          headers: { "content-type": failure === "invalid-json" ? "application/json" : "text/plain",
+            location: "https://redirect.invalid/synthetic-upstream-canary" },
+        });
+      });
+      const authority = () => new PaperclipRunnerToolAuthority(createDb(temp.connectionString), { ...s,
+        apiToolsEnabled: true, apiUrl: "http://127.0.0.1:1", workspaceRoot: process.env.PAPERCLIP_SCRATCH_DIR!, executionTargetKind: "local" });
+      const call = (callId: string) => ({ tool: "call_api", callId, arguments: {
+        operationId: "POST /api/issues/{id}/comments", pathParams: { id: s.issueId }, body: { body: "test" },
+      } });
+      try {
+        for (let i = 0; i < 2; i++) {
+          const result = await authority().execute(call(`failure-${i}`));
+          expect(result).toMatchObject({ ok: false });
+          if (failure !== 400) expect(result).toMatchObject({ outcome: "unknown" });
+          // Recreating authority and DB clients must return the call-ID receipt,
+          // never dispatch the same ambiguous mutation again.
+          expect(await authority().execute(call(`failure-${i}`))).toEqual(result);
+          expect(fetcher).toHaveBeenCalledTimes(i + 1);
+        }
+        await expect(authority().execute(call("failure-third"))).rejects.toMatchObject({
+          status: 409, details: { code: "control_plane_write_budget_exhausted" },
+        });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        const ledger = await db.select().from(activityLog).where(eq(activityLog.runId, s.runId));
+        expect(JSON.stringify(ledger)).not.toContain("synthetic-upstream-canary");
+        const changed = call("failure-0"); changed.arguments.body.body = "different";
+        await expect(authority().execute(changed)).rejects.toMatchObject({ status: 400 });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+      } finally { fetcher.mockRestore(); }
+    },
+  );
+
+  it.each([200, 201, 204])("releases successful native HTTP %s slots across authority recreation", async (status) => {
+    const s = await seed();
+    await db.update(heartbeatRuns).set({ runtimeMode: "native" }).where(eq(heartbeatRuns.id, s.runId));
+    await db.update(issues).set({ executionRunId: s.runId, workMode: "standard" }).where(eq(issues.id, s.issueId));
+    vi.stubEnv("PAPERCLIP_RUNNER_API_TOOLS_ENABLED", "true");
+    vi.stubEnv("PAPERCLIP_RUNNER_API_TOOLS_COMPANY_IDS", s.companyId);
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
+      status === 204 ? null : '{"accepted":true}', { status, headers: { "content-type": "application/json" } },
+    ));
+    try {
+      for (let i = 0; i < 4; i++) {
+        const authority = new PaperclipRunnerToolAuthority(createDb(temp.connectionString), { ...s, apiToolsEnabled: true,
+          apiUrl: "http://127.0.0.1:1", workspaceRoot: process.env.PAPERCLIP_SCRATCH_DIR!, executionTargetKind: "local" });
+        await expect(authority.execute({ tool: "call_api", callId: `success-${i}`, arguments: {
+          operationId: "POST /api/issues/{id}/comments", pathParams: { id: s.issueId }, body: { body: "test" },
+        } })).resolves.toMatchObject({ ok: true, status });
+      }
+      expect(fetcher).toHaveBeenCalledTimes(4);
+    } finally { fetcher.mockRestore(); }
+  });
+
   it("does not hold HTTP completion open for an unavailable notification sink", async () => {
     const s = await seed();
     const notify = vi.fn(async () => new Promise(() => {}));

@@ -6,6 +6,7 @@ import { trackErrorHandlerCrash } from "@paperclipai/shared/telemetry";
 import { getTelemetryClient } from "../telemetry.js";
 import { captureException } from "../sentry.js";
 import { COMPANY_IMPORT_API_PATH } from "../routes/company-import-paths.js";
+import { authenticationFailureMetadata } from "../services/authentication-route-metadata.js";
 import { issueWriteRoute } from "../services/control-plane-route.js";
 import { logger } from "./logger.js";
 import { isSecretSensitiveHttpRequest } from "./http-log-policy.js";
@@ -47,7 +48,7 @@ function readZodIssues(err: unknown): unknown[] | null {
 }
 
 function isSensitiveErrorRequest(req: Request) {
-  return isSecretSensitiveHttpRequest(req.method, req.originalUrl) ||
+  return Boolean(authenticationFailureMetadata(req)) || isSecretSensitiveHttpRequest(req.method, req.originalUrl) ||
     (req.actor?.type === "agent" && issueWriteRoute(req.method, req.path ?? req.originalUrl) !== null);
 }
 
@@ -60,8 +61,8 @@ function attachErrorContext(
   (res as any).__errorContext = {
     error: payload,
     method: req.method,
-    url: issueWriteRoute(req.method, req.path ?? req.originalUrl) ? "/api/issues/:resource" : isSensitiveErrorRequest(req) ? req.path : req.originalUrl,
-    reqBody: req.actor?.type === "agent" && issueWriteRoute(req.method, req.path ?? req.originalUrl) ? undefined : req.body,
+    url: authenticationFailureMetadata(req)?.route ?? (issueWriteRoute(req.method, req.path ?? req.originalUrl) ? "/api/issues/:resource" : isSensitiveErrorRequest(req) ? req.path : req.originalUrl),
+    reqBody: authenticationFailureMetadata(req) || (req.actor?.type === "agent" && issueWriteRoute(req.method, req.path ?? req.originalUrl)) ? undefined : req.body,
     reqParams: isSensitiveErrorRequest(req) ? undefined : req.params,
     reqQuery: isSensitiveErrorRequest(req) ? undefined : req.query,
   } satisfies ErrorContext;
