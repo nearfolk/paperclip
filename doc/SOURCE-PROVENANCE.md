@@ -1,3 +1,9 @@
+> Deferred from the CI-only candidate on 2026-12-01. This document records the
+> producer design retained at commit `5cd23beb9`; its runtime/schema implementation
+> and producer-only tests are removed from this slice. No migration or deployment
+> is authorized. The protected guard still rejects unavailable provenance; this
+> deferral does not satisfy or bypass that requirement. See [CI-ONLY-SCOPE.md](CI-ONLY-SCOPE.md).
+
 # Write-time source provenance v1
 
 This is the local implementation of CTO decision

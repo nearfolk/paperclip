@@ -710,9 +710,6 @@ export interface IssueWatchdog extends IssueWatchdogSummary {
 }
 
 export interface Issue {
-  descriptionRevisionId?: string | null;
-  descriptionRevisionNumber?: number;
-  descriptionProvenance?: import("../source-provenance.js").SourceProvenance | null;
   id: string;
   companyId: string;
   projectId: string | null;
@@ -867,7 +864,6 @@ export type IssueCommentDerivedAuthorSource =
   | "run_log_comment_post";
 
 export interface IssueComment {
-  sourceProvenance?: import("../source-provenance.js").SourceProvenance | null;
   id: string;
   companyId: string;
   issueId: string;

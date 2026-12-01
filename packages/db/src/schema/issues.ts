@@ -1,4 +1,3 @@
-import type { SourceProvenance } from "@paperclipai/shared";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -32,9 +31,6 @@ export const issues = pgTable(
     parentId: uuid("parent_id").references((): AnyPgColumn => issues.id),
     title: text("title").notNull(),
     description: text("description"),
-    descriptionRevisionId: uuid("description_revision_id"),
-    descriptionRevisionNumber: integer("description_revision_number").notNull().default(0),
-    descriptionProvenance: jsonb("description_provenance").$type<SourceProvenance | null>(),
     status: text("status").notNull().default("backlog"),
     workMode: text("work_mode").notNull().default("standard"),
     harnessKind: text("harness_kind"),

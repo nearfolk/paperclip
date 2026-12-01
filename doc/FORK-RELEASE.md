@@ -1,5 +1,10 @@
 # Protected activation in the company fork
 
+> CI-only scope update (2026-12-01): the runtime provenance producer and migration
+> are deferred. The retained guard fails closed when authenticated source history
+> is unavailable. This candidate is not activation-ready; see
+> [CI-ONLY-SCOPE.md](CI-ONLY-SCOPE.md) for the exact coupling and finding disposition.
+
 > Current producer/record integration: [SOURCE-PROVENANCE.md](SOURCE-PROVENANCE.md).
 > The protected command now requires versioned authenticated records and complete
 > source histories. The prose receipt/diagnostic behavior documented below is

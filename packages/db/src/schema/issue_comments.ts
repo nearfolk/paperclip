@@ -1,4 +1,3 @@
-import type { SourceProvenance } from "@paperclipai/shared";
 import type {
   IssueCommentAuthorType,
   IssueCommentDerivedAuthorSource,
@@ -37,7 +36,6 @@ export const issueComments = pgTable(
     deletedByAgentId: uuid("deleted_by_agent_id").references(() => agents.id, { onDelete: "set null" }),
     deletedByUserId: text("deleted_by_user_id"),
     deletedByRunId: uuid("deleted_by_run_id").references(() => heartbeatRuns.id, { onDelete: "set null" }),
-    sourceProvenance: jsonb("source_provenance").$type<SourceProvenance | null>(),
     sourceTrust: jsonb("source_trust").$type<SourceTrustMetadata | null>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

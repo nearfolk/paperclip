@@ -13,7 +13,6 @@ import type {
   IssueCostSummary,
   IssueComment,
   IssueDocument,
-  IssueDescriptionRevision,
   IssueLabel,
   IssueRecoveryAction,
   IssueRetryNowResponse,
@@ -103,10 +102,6 @@ function issueListSearchParams(filters?: IssueListFilters) {
 }
 
 export const issuesApi = {
-  descriptionRevisions: (issueId: string, after = 0, through?: number) => api.get<{
-    version: 1; issueId: string; companyId: string; through: number; currentRevisionId: string | null;
-    currentRevisionNumber: number; revisions: IssueDescriptionRevision[]; nextAfter: number | null;
-  }>(`/issues/${issueId}/description-revisions?after=${after}${through === undefined ? "" : `&through=${through}`}`),
   list: (
     companyId: string,
     filters?: IssueListFilters,
