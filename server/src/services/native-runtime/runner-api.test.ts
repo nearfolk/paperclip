@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import {
   runnerApiCatalog,
@@ -375,6 +377,80 @@ describe("runner API request boundary", () => {
     );
     expect(options.redirect).toBe("manual");
     expect(JSON.stringify(result)).not.toContain("private-agent-token");
+  });
+  it("reserves before dispatch and reports transport settlement without retry", async () => {
+    const events: string[] = [];
+    const transportError = Object.assign(new Error("private socket detail"), { code: "ECONNRESET" });
+    const fetcher = vi.fn<typeof fetch>(async () => { events.push("fetch"); throw transportError; });
+    const settled = vi.fn(async (error?: unknown) => { events.push("settle"); expect(error).toEqual({ error: transportError, code: "api_transport_failure" }); });
+    const result = await executeRunnerApi({ operationId: createProject, body: { name: "Test" } }, context, {
+      ...io(fetcher), beforeDispatch: async () => { events.push("reserve"); }, afterTransport: settled,
+    });
+    expect(events).toEqual(["reserve", "fetch", "settle"]);
+    expect(result).toMatchObject({ status: null, outcome: "unknown" });
+    expect(JSON.stringify(result)).not.toContain("private socket detail");
+  });
+  it("bounds an actual upstream timeout and never follows a mutation redirect", async () => {
+    let mutations = 0;
+    let redirected = 0;
+    let mode = "redirect";
+    const server = createServer((req, res) => {
+      if (req.url === "/redirected") { redirected++; res.end("unexpected"); return; }
+      mutations++;
+      if (mode === "redirect") { res.writeHead(307, { location: "/redirected" }); res.end(); }
+      // Timeout mode deliberately never returns headers.
+    });
+    server.listen(0, "127.0.0.1"); await once(server, "listening");
+    const address = server.address() as { port: number };
+    const settled = vi.fn(async (_failure?: unknown) => {});
+    const transport = { ...io(fetch), apiUrl: `http://127.0.0.1:${address.port}`, afterTransport: settled };
+    const input = { operationId: createProject, body: { name: "test" } };
+    try {
+      expect(await executeRunnerApi(input, context, transport)).toMatchObject({
+        ok: false, status: 307, outcome: "unknown", error: "api_redirect_not_followed",
+      });
+      expect(settled).toHaveBeenLastCalledWith({ status: 307 });
+      expect(redirected).toBe(0);
+      mode = "timeout";
+      const signal = AbortSignal.timeout(100);
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(signal);
+      try {
+        expect(await executeRunnerApi(input, context, transport)).toMatchObject({
+          ok: false, status: null, outcome: "unknown", error: "api_transport_failure",
+        });
+        expect(timeout).toHaveBeenCalledWith(30_000);
+        expect(signal.aborted).toBe(true);
+        expect(settled).toHaveBeenLastCalledWith(expect.objectContaining({ code: "api_transport_failure" }));
+      } finally { timeout.mockRestore(); }
+      expect(mutations).toBe(2);
+      expect(redirected).toBe(0);
+      expect(settled).toHaveBeenCalledTimes(2);
+    } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+  });
+
+  it("leaves response-storage and settlement failures unresolved without replay or double settlement", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("binary", { headers: { "content-type": "application/octet-stream" } }));
+    const settled = vi.fn(async () => {});
+    await expect(executeRunnerApi({ operationId: createProject, body: { name: "test" } }, context, {
+      ...io(fetcher), afterTransport: settled, saveResponse: async () => { throw new Error("storage unavailable"); },
+    })).rejects.toThrow("storage unavailable");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+    const json = vi.fn<typeof fetch>(async () => Response.json({ accepted: true }));
+    const settleFailure = vi.fn(async () => { throw new Error("settlement unavailable"); });
+    await expect(executeRunnerApi({ operationId: createProject, body: { name: "test" } }, context, {
+      ...io(json), afterTransport: settleFailure,
+    })).rejects.toThrow("settlement unavailable");
+    expect(settleFailure).toHaveBeenCalledTimes(1);
+    expect(json).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not dispatch when the durable failure budget denies reservation", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(executeRunnerApi({ operationId: createProject, body: { name: "Test" } }, context, {
+      ...io(fetcher), beforeDispatch: async () => { throw new Error("budget exhausted"); },
+    })).rejects.toThrow("budget exhausted");
+    expect(fetcher).not.toHaveBeenCalled();
   });
   it("never retries a mutation after a transport failure", async () => {
     const request = vi.fn<typeof fetch>(async () => {

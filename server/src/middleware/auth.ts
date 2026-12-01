@@ -24,7 +24,9 @@ import { verifyLocalAgentJwt } from "../agent-auth-jwt.js";
 import { isUuidLike, normalizeAgentApiKeyScope, type DeploymentMode } from "@paperclipai/shared";
 import type { BetterAuthSessionResult } from "../auth/better-auth.js";
 import { logger } from "./logger.js";
+import { invalidRunContext } from "../services/validated-run-context.js";
 import { captureRunIdentity } from "../services/run-identity.js";
+import { authenticationRouteMetadata, markAuthenticationFailure } from "../services/authentication-route-metadata.js";
 import { boardAuthService } from "../services/board-auth.js";
 
 const CLOUD_TENANT_WRITE_DEBOUNCE_MS = 5_000;
@@ -168,14 +170,13 @@ async function auditAgentJwtRunHeaderMismatch(
       ...(isUuidLike(input.claimRunId) ? { runId: input.claimRunId } : {}),
       details: {
         claimRunId: input.claimRunId,
-        headerRunId: input.headerRunId,
-        method: input.method,
-        url: input.url,
+        headerRunId: isUuidLike(input.headerRunId) ? input.headerRunId : "invalid",
+        ...authenticationRouteMetadata(input.method, input.url),
       },
     });
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, companyId: input.companyId, agentId: input.agentId, claimRunId: input.claimRunId },
+      { code: "auth_mismatch_audit_failed", companyId: input.companyId, agentId: input.agentId, claimRunId: input.claimRunId },
       "Failed to audit rejected agent JWT run header mismatch",
     );
   }
@@ -195,13 +196,12 @@ async function auditAgentKeyMissingResponsibleUser(
       entityId: input.keyId,
       ...(isUuidLike(input.agentId) ? { agentId: input.agentId } : {}),
       details: {
-        method: input.method,
-        url: input.url,
+        ...authenticationRouteMetadata(input.method, input.url),
       },
     });
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, companyId: input.companyId, agentId: input.agentId, keyId: input.keyId },
+      { code: "auth_key_audit_failed", companyId: input.companyId, agentId: input.agentId, keyId: input.keyId },
       "Failed to audit rejected agent key without responsible user binding",
     );
   }
@@ -216,7 +216,7 @@ const publicMcpGatewayProtocolPath = /^\/mcp\/gateways\/gw_[a-f0-9]{32}\/?$/i;
 
 export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHandler {
   const boardAuth = boardAuthService(db);
-  return async (req, _res, next) => {
+  const resolveActor: RequestHandler = async (req, _res, next) => {
     req.actor =
       opts.deploymentMode === "local_trusted"
         ? {
@@ -229,7 +229,7 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
           }
         : { type: "none", source: "none" };
 
-    const runIdHeader = req.header("x-paperclip-run-id");
+    const runIdHeader = req.header("x-paperclip-run-id")?.trim();
 
     const authHeader = req.header("authorization");
     const hasBearerCredentials = /^bearer(?:\s|$)/i.test(authHeader ?? "");
@@ -261,9 +261,10 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
         let session: BetterAuthSessionResult | null = null;
         try {
           session = await opts.resolveSession(req);
-        } catch (err) {
+        } catch {
+          markAuthenticationFailure(req);
           logger.warn(
-            { err, method: req.method, url: req.originalUrl },
+            { code: "auth_session_resolution_failed", ...authenticationRouteMetadata(req.method, req.originalUrl) },
             "Failed to resolve auth session from request headers",
           );
         }
@@ -374,9 +375,14 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
           unprocessable("X-Paperclip-Run-Id does not match signed agent JWT run_id", {
             code: "agent_jwt_run_id_mismatch",
             claimRunId: claims.run_id,
-            headerRunId: normalizedRunIdHeader,
+            headerRunId: isUuidLike(normalizedRunIdHeader) ? normalizedRunIdHeader : "invalid",
           }),
         );
+        return;
+      }
+
+      if (!isUuidLike(claims.run_id)) {
+        next(invalidRunContext());
         return;
       }
 
@@ -475,6 +481,14 @@ export function actorMiddleware(db: Db, opts: ActorMiddlewareOptions): RequestHa
 
     next();
   };
+  return async (req, res, next) => {
+    const reject: typeof next = (error) => {
+      if (error) markAuthenticationFailure(req);
+      next(error);
+    };
+    try { await resolveActor(req, res, reject); }
+    catch (error) { reject(error); }
+  };
 }
 
 /**
@@ -493,9 +507,9 @@ async function resolveOwnerInstanceAdmin(
   try {
     const experimental = await instanceSettingsService(db).getExperimental();
     return experimental.enableOwnerInstanceAdmin === true;
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err },
+      { code: "auth_owner_elevation_failed" },
       "Failed to resolve enableOwnerInstanceAdmin for cloud tenant owner; treating elevation as disabled",
     );
     return false;
@@ -720,9 +734,9 @@ async function resolveCloudTenantActorOnce(
     additionalMemberships = (await loadActiveUserCompanyMemberships(db, userId)).filter(
       (row) => row.companyId !== companyId,
     );
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, userId, stackId },
+      { code: "auth_membership_resolution_failed", companyId },
       "Failed to load cloud tenant user's company memberships; scoping actor to the stack's primary company",
     );
   }
@@ -862,9 +876,9 @@ async function repairCloudTenantCompanyName(
         },
       });
     });
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, companyId: input.companyId },
+      { code: "auth_company_name_repair_failed", companyId: input.companyId },
       "Failed to repair legacy Cloud tenant company name",
     );
   }
@@ -1009,9 +1023,9 @@ async function repairCloudTenantCompanyProvisionDefaults(
         },
       });
     });
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, companyId: input.companyId },
+      { code: "auth_company_defaults_repair_failed", companyId: input.companyId },
       "Failed to repair legacy tenant company provisioning defaults",
     );
   }

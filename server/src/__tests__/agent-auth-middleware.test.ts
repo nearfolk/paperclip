@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import express from "express";
+import pino from "pino";
+import { Writable } from "node:stream";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   agentApiKeys,
@@ -9,6 +11,7 @@ import {
   boardApiKeys,
   heartbeatRuns,
 } from "@paperclipai/db";
+import { logger, createHttpLogger } from "../middleware/logger.js";
 import { actorMiddleware } from "../middleware/auth.js";
 import { errorHandler } from "../middleware/error-handler.js";
 import { createLocalAgentJwt } from "../agent-auth-jwt.js";
@@ -490,7 +493,90 @@ describe("agent auth middleware", () => {
       action: "auth.agent_key_missing_responsible_user",
       entityType: "agent_api_key",
       entityId: keyId,
-      details: { method: "GET", url: `/companies/${companyId}/protected` },
+      details: { method: "GET", route: "unmatched" },
     });
   });
+  const privateRoutes = [
+    ["/api/issues/path-secret-canary/documents/key-secret-canary?query-secret-canary=value", "/api/issues/:resource"],
+    ["/API/IsSuEs/path-secret-canary/DoCuMeNtS/KEY-SECRET-CANARY/?QUERY-SECRET-CANARY=value", "/api/issues/:resource"],
+    ["/api/companies/company-secret-canary/issues/path-secret-canary/documents/%73ecret?query-secret-canary=value", "/api/issues/:resource"],
+    ["/unknown/path-secret-canary?query-secret-canary=value", "unmatched"],
+    ["/api/issues-lookalike/path-secret-canary?query-secret-canary=value", "unmatched"],
+  ];
+  it.each(privateRoutes)("redacts JWT and key audits and their failure logs for %s", async (url, route) => {
+    for (const kind of ["jwt", "key"] as const) for (const auditFails of [false, true]) {
+      const companyId = randomUUID(), agentId = randomUUID(), runId = randomUUID(), keyId = randomUUID();
+      const key = "synthetic-key-canary";
+      const { db, activity } = createDbState({ agent: { id: agentId, companyId },
+        ...(kind === "key" ? { agentKey: { id: keyId, agentId, companyId, keyHash: hashToken(key) } } : {}),
+      });
+      if (auditFails) db.insert = () => ({ values: () => Promise.reject(Object.assign(
+        new Error(`query failed: ${url}`), { cause: new Error("exception-secret-canary"), query: url },
+      )) });
+      const warning = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      try {
+        const res = await request(createApp(db)).put(url)
+          .set("Authorization", `Bearer ${kind === "jwt" ? createLocalAgentJwt(agentId, companyId, "codex_local", runId, "test-user") : key}`)
+          .set("X-Paperclip-Run-Id", "header-secret-canary").send({ body: "body-secret-canary" });
+        expect(res.status).toBe(kind === "jwt" ? 422 : 403);
+        expect(res.body.code).toBe(kind === "jwt" ? "agent_jwt_run_id_mismatch" : "RESPONSIBLE_USER_UNAVAILABLE");
+        if (auditFails) {
+          expect(warning).toHaveBeenCalledOnce();
+          expect(warning.mock.calls[0][0]).toMatchObject({ companyId, agentId,
+            code: kind === "jwt" ? "auth_mismatch_audit_failed" : "auth_key_audit_failed" });
+        } else {
+          expect(activity).toHaveLength(1);
+          expect(activity[0]).toMatchObject({ companyId, actorId: agentId, details: { method: "PUT", route } });
+          if (kind === "jwt") expect(activity[0]).toMatchObject({ runId, entityId: runId,
+            details: { claimRunId: runId, headerRunId: "invalid" } });
+        }
+        expect(JSON.stringify({ activity, warnings: warning.mock.calls, response: res.body }).toLowerCase()).not.toContain("secret-canary");
+      } finally { warning.mockRestore(); }
+    }
+  });
+
+  it.each(privateRoutes)("redacts failed session resolution for %s", async (url, route) => {
+    const { db } = createDbState({ agent: { id: randomUUID(), companyId: randomUUID() } });
+    const warning = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const app = express();
+    app.use(actorMiddleware(db, { deploymentMode: "authenticated", resolveSession: async () => {
+      throw Object.assign(new Error(url), { cause: new Error("exception-secret-canary") });
+    } }));
+    app.use((_req, res) => res.sendStatus(401));
+    try {
+      expect((await request(app).get(url)).status).toBe(401);
+      expect(warning).toHaveBeenCalledOnce();
+      expect(warning.mock.calls[0][0]).toEqual({ code: "auth_session_resolution_failed", method: "GET", route });
+      expect(JSON.stringify(warning.mock.calls).toLowerCase()).not.toContain("secret-canary");
+    } finally { warning.mockRestore(); }
+  });
+
+  it.each(privateRoutes)("redacts authentication failures before actor resolution at HTTP/error sinks for %s", async (url, route) => {
+    for (const crash of [false, true]) {
+      const companyId = randomUUID(), agentId = randomUUID(), runId = randomUUID();
+      const { db } = createDbState({ agent: { id: agentId, companyId } });
+      if (crash) db.select = () => { throw Object.assign(new Error("exception-secret-canary"), { cause: new Error(url) }); };
+      const chunks: string[] = [];
+      const stream = new Writable({ write(chunk, _encoding, callback) { chunks.push(chunk.toString()); callback(); } });
+      const app = express();
+      app.use(createHttpLogger(pino({}, stream))); app.use(express.json());
+      app.use(actorMiddleware(db, { deploymentMode: "authenticated" }));
+      let context: unknown;
+      app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+        errorHandler(err, req, res, next);
+        context = (res as any).__errorContext;
+      });
+      const res = await request(app).put(url)
+        .set("Authorization", `Bearer ${createLocalAgentJwt(agentId, companyId, "codex_local", runId, "test-user")}`)
+        .set("X-Paperclip-Run-Id", "header-secret-canary")
+        .set("X-Custom-Header", "custom-header-secret-canary").send({ innocentField: "body-secret-canary" });
+      expect(res.status).toBe(crash ? 500 : 422);
+      expect(JSON.stringify({ logs: chunks, context, response: res.body }).toLowerCase()).not.toContain("secret-canary");
+      const log = JSON.parse(chunks.join(""));
+      expect(log.req).toMatchObject({ method: "PUT", route });
+      expect(log.reqBody).toBe("[REDACTED]");
+      if (crash) expect(context).toMatchObject({ url: route, error: { name: "Error", message: "Secret-sensitive request failed" } });
+    }
+  });
+
 });

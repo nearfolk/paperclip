@@ -34,6 +34,8 @@ export interface RunnerApiIo {
   fetch?: typeof fetch;
   /** Revalidate server-owned authority after asynchronous file preparation. */
   beforeDispatch?(): Promise<void>;
+  /** Omit failure only after a complete, usable successful response. */
+  afterTransport?(failure?: { status?: number; code?: string; error?: unknown }): Promise<void>;
   readFile(file: RunnerApiFile): Promise<{ bytes: Buffer; filename: string; contentType: string }>;
   saveResponse(bytes: Buffer, contentType: string): Promise<Record<string, unknown>>;
 }
@@ -181,9 +183,16 @@ export async function executeRunnerApi(input: RunnerApiCall, context: RunnerApiC
   try {
     response = await (io.fetch ?? fetch)(url, { method: operation.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(RUNNER_API_TIMEOUT_MS) });
     bytes = await readBoundedResponse(response);
-  } catch {
+  } catch (error) {
+    await io.afterTransport?.({ error, code: "api_transport_failure" });
     return { ok: false, status: null, operationId: operation.operationId, error: "api_transport_failure", outcome: ["GET", "HEAD", "OPTIONS"].includes(operation.method) ? "read_failed" : "unknown", guidance: "Inspect current state before retrying a mutation; it may already have succeeded." };
   }
+  // An upstream response may never have reached the guarded API route. Charge
+  // every unsuccessful/ambiguous response here as well, even after restart.
+  const complete = async <T extends { ok: boolean }>(result: T): Promise<T> => {
+    await io.afterTransport?.(result.ok ? undefined : { status: response.status });
+    return result;
+  };
   const type = response.headers.get("content-type") ?? "application/octet-stream";
   const mutation = !["GET", "HEAD", "OPTIONS"].includes(operation.method);
   // A server can commit a write before an error response or redirect. Preserve
@@ -191,15 +200,17 @@ export async function executeRunnerApi(input: RunnerApiCall, context: RunnerApiC
   const uncertain = mutation && (response.status >= 500 || response.status === 408 || (response.status >= 300 && response.status < 400));
   const uncertainty = { outcome: "unknown", guidance: "Inspect current state before retrying this mutation; it may already have succeeded." };
   const base = { ok: response.ok, status: response.status, operationId: operation.operationId, contentType: type, retryAfter: response.headers.get("retry-after"), ...(uncertain ? uncertainty : {}) };
-  if (response.status >= 300 && response.status < 400) return { ...base, ok: false, error: "api_redirect_not_followed" };
-  if (!bytes.length) return { ...base, data: null };
+  if (response.status >= 300 && response.status < 400) return complete({ ...base, ok: false, error: "api_redirect_not_followed" });
+  if (!bytes.length) return complete({ ...base, data: null });
   if (bytes.length > RUNNER_API_INLINE_BYTES || !/json|^text\//i.test(type)) {
-    return { ...base, artifact: await io.saveResponse(bytes, type), byteSize: bytes.length, preview: /json|^text\//i.test(type) ? bytes.subarray(0, 2000).toString("utf8") : null };
+    return complete({ ...base, artifact: await io.saveResponse(bytes, type), byteSize: bytes.length, preview: /json|^text\//i.test(type) ? bytes.subarray(0, 2000).toString("utf8") : null });
   }
   const text = bytes.toString("utf8");
   if (/json/i.test(type)) {
-    try { return { ...base, data: JSON.parse(text) as unknown }; }
-    catch { return { ...base, ok: false, error: "invalid_json_response", data: text, ...(mutation ? uncertainty : {}) }; }
+    let data: unknown;
+    try { data = JSON.parse(text); }
+    catch { return complete({ ...base, ok: false, error: "invalid_json_response", data: text, ...(mutation ? uncertainty : {}) }); }
+    return complete({ ...base, data });
   }
-  return { ...base, data: text };
+  return complete({ ...base, data: text });
 }
