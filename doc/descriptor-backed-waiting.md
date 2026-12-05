@@ -16,7 +16,11 @@ blocked, set `dependencyBlockedInteraction`, and do not perform harness checkout
 The descriptor is also checked at queue claim, execution preparation, and final
 legacy/native adapter entry. The final check holds the existing issue row lock
 through synchronous handoff; descriptor/status UPDATEs acquire the same lock.
-The transaction does not await adapter bootstrap or completion. A comment whose
+The transaction does not await adapter bootstrap or completion. Protected native
+restart recovery also waits for this descriptor lock: it can resume after a
+contending writer commits only if the resulting issue still permits dispatch.
+This intentionally supersedes the earlier lock-free recovery-entry expectation;
+the existing chat-admission evidence rules themselves are unchanged. A comment whose
 prepared prompt predates a new or changed descriptor is cancelled rather than
 executed with stale productive instructions. A fresh comment can use bounded
 triage with the current descriptor; cancellation does not generate a new wake.
