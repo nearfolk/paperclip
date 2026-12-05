@@ -42,6 +42,8 @@ export type CancelStaleQueuedRunInput = {
 };
 
 export type DispatchResolvedInteractionInput<T> = CancelStaleQueuedRunInput & {
+  requireExecutionLock?: boolean;
+  preparedBlockedInteraction?: { unblockDescriptor: unknown };
   dispatch: (markDispatchStarted: () => void) => Promise<T>;
 };
 

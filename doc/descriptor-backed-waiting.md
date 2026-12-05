@@ -13,7 +13,13 @@ owner or resubmit that owner's identity.
 
 Comment wakes can use the existing bounded interaction path. They keep the issue
 blocked, set `dependencyBlockedInteraction`, and do not perform harness checkout.
-The descriptor is also checked at queue claim and immediately before execution.
+The descriptor is also checked at queue claim, execution preparation, and final
+legacy/native adapter entry. The final check holds the existing issue row lock
+through synchronous handoff; descriptor/status UPDATEs acquire the same lock.
+The transaction does not await adapter bootstrap or completion. A comment whose
+prepared prompt predates a new or changed descriptor is cancelled rather than
+executed with stale productive instructions. A fresh comment can use bounded
+triage with the current descriptor; cancellation does not generate a new wake.
 Direct checkout and stale-checkout adoption cannot clear or bypass the wait.
 
 Generic terminal recovery skips descriptor-backed issues, including legacy rows
@@ -32,8 +38,12 @@ unblock signal. This change does not add semantic evidence validation.
 This patch has no schema migration, new scheduler, or runtime switch. It can
 compose with the deterministic progress admission candidate in PR #6: admission
 may reject a wake earlier, while these checks preserve the durable wait later.
-The stricter gate always wins. The patch does not enable that candidate or alter
-its progress tables, event relevance rules, or timer policy.
+The stricter gate always wins. The final-dispatch correction overlaps PR #6's
+`progress.markInvoked` branch, so the combined patch no longer applies cleanly.
+Composition must keep the new `!issueId`-only bypass and retain PR #6's
+`progressRunGate`, invocation accounting, and skipped-result accounting. Re-test
+the combined head independently before release. This patch does not enable that
+candidate or alter its progress tables, event relevance rules, or timer policy.
 
 Review this as a source candidate against the retained review base. The runtime
 version string alone does not certify a deployed commit. An immutable deployed

@@ -21296,11 +21296,7 @@ export function heartbeatService(
           ))
         )
           return { dispatched: false };
-        if (
-          !issueId ||
-          (!isResolvedInteractionContinuationWakeContext(context) &&
-            run.scheduledRetryReason !== "native_safe_replacement")
-        ) {
+        if (!issueId) {
           return { dispatched: true, resultPromise: dispatch(() => {}) };
         }
         await options.beforeResolvedInteractionContinuationDispatchCheck?.({
@@ -21316,6 +21312,12 @@ export function heartbeatService(
           runId: run.id,
           companyId: run.companyId,
           expectedStatus: "running",
+          requireExecutionLock: isResolvedInteractionContinuationWakeContext(context) ||
+            run.scheduledRetryReason === "native_safe_replacement",
+          preparedBlockedInteraction: context.dependencyBlockedInteraction === true &&
+            context[PAPERCLIP_HARNESS_CHECKOUT_KEY] !== true
+            ? { unblockDescriptor: context.unblockDescriptor }
+            : undefined,
           // Synchronous handoff under the ownership lock; the gate commits
           // without awaiting the adapter's asynchronous bootstrap or finalizer.
           dispatch,

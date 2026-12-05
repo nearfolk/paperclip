@@ -291,6 +291,53 @@ describeEmbeddedPostgres("run-dispatch postgres adapter", () => {
     return false;
   }
 
+  it.each([false, true])("serializes final dispatch behind a descriptor writer (comment=%s)", async (comment) => {
+    const { companyId, agentId } = await seedCompanyAndAgent();
+    const issueId = randomUUID();
+    await seedIssue({ companyId, issueId, assigneeAgentId: agentId, status: "in_progress" });
+    const runId = await seedRun({ companyId, agentId, status: "running", contextSnapshot: {
+      issueId, wakeReason: comment ? "issue_commented" : "issue_continuation_needed",
+      ...(comment ? { wakeCommentId: randomUUID() } : {}),
+    } });
+    await db.update(issues).set({ executionRunId: runId }).where(eq(issues.id, issueId));
+    const descriptor = { owner: { agentId }, action: "Wait for verified evidence" };
+    let signalLocked!: () => void;
+    const locked = new Promise<void>(resolve => { signalLocked = resolve; });
+    const writer = db.transaction(async tx => {
+      await tx.update(issues).set({ status: "blocked", unblockDescriptor: descriptor }).where(eq(issues.id, issueId));
+      signalLocked();
+      expect(await waitForBlockedForUpdate("issues")).toBe(true);
+    });
+    await locked;
+    const dispatch = vi.fn(async () => "unexpected productive execution");
+    const gatePromise = createPostgresRunDispatchAdapter(db).dispatchResolvedInteractionIfCurrent({
+      companyId, runId, expectedStatus: "running", now: new Date(), requireExecutionLock: false, dispatch,
+    });
+    await writer;
+    expect(await gatePromise).toMatchObject({ dispatched: false, cancellation: { outcome: "cancelled" } });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await db.select().from(issues).where(eq(issues.id, issueId)))[0]).toMatchObject({ status: "blocked", unblockDescriptor: descriptor });
+  });
+
+  it.each([true, false])("dispatches prepared comment triage only for the same descriptor (current=%s)", async (current) => {
+    const { companyId, agentId } = await seedCompanyAndAgent();
+    const issueId = randomUUID();
+    await seedIssue({ companyId, issueId, assigneeAgentId: agentId, status: "blocked" });
+    const descriptor = { owner: { agentId }, action: "Wait for verified evidence" };
+    await db.update(issues).set({ unblockDescriptor: descriptor }).where(eq(issues.id, issueId));
+    const runId = await seedRun({ companyId, agentId, status: "running", contextSnapshot: {
+      issueId, wakeReason: "issue_commented", wakeCommentId: randomUUID(),
+    } });
+    const dispatch = vi.fn(async () => "bounded triage");
+    const gate = await createPostgresRunDispatchAdapter(db).dispatchResolvedInteractionIfCurrent({
+      companyId, runId, expectedStatus: "running", now: new Date(), requireExecutionLock: false,
+      preparedBlockedInteraction: { unblockDescriptor: current ? descriptor : { ...descriptor, action: "Obsolete wait" } }, dispatch,
+    });
+    expect(gate.dispatched).toBe(current);
+    expect(dispatch).toHaveBeenCalledTimes(current ? 1 : 0);
+    if (gate.dispatched) expect(await gate.resultPromise).toBe("bounded triage");
+  });
+
   async function reassignIssueAndLockRunOnceAConcurrentWaiterBlocks(
     issueId: string,
     runId: string,

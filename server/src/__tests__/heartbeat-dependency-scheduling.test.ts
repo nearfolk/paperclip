@@ -170,6 +170,76 @@ describeEmbeddedPostgres("heartbeat dependency-aware queued run selection", () =
     await tempDb?.cleanup();
   });
 
+  it("QA rejects an automatic continuation when a descriptor is added at final dispatch", async () => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const issueId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Paperclip", issuePrefix: `Q${companyId.slice(0, 6)}`, requireBoardApprovalForNewAgents: false, defaultResponsibleUserId: "responsible-user" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Reviewer fixture", role: "engineer", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } }, permissions: {} });
+    await db.insert(issues).values({ id: issueId, companyId, title: "Dispatch race", status: "todo", priority: "medium", assigneeAgentId: agentId, responsibleUserId: "responsible-user" });
+    let injected = false;
+    const descriptor = { owner: { agentId }, action: "Wait for external evidence" };
+    heartbeat = heartbeatService(db, { beforeChatControlRecoveryCheck: async (input) => {
+      if (input.issueId === issueId && input.stage === "dispatch" && !injected) {
+        injected = true;
+        await db.update(issues).set({ status: "blocked", unblockDescriptor: descriptor }).where(eq(issues.id, issueId));
+      }
+    } });
+    const run = await heartbeat.wakeup(agentId, { source: "automation", triggerDetail: "system", reason: "issue_continuation_needed", payload: { issueId }, contextSnapshot: { issueId, wakeReason: "issue_continuation_needed" } });
+    expect(run).not.toBeNull();
+    expect(await waitForCondition(async () => {
+      const row = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id)).then(rows => rows[0]);
+      return row != null && !["queued", "running"].includes(row.status);
+    }, 10000)).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(run!.id);
+    expect(injected).toBe(true);
+    expect(await issueService(db).getById(issueId)).toMatchObject({ status: "blocked", unblockDescriptor: descriptor });
+    expect(mockAdapterExecute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { stage: "claim", comment: false },
+    { stage: "claim", comment: true },
+    { stage: "dispatch", comment: true },
+  ] as const)("fences descriptor insertion at $stage (comment=$comment)", async ({ stage, comment }) => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const issueId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Paperclip", issuePrefix: `Q${companyId.slice(0, 6)}`, requireBoardApprovalForNewAgents: false, defaultResponsibleUserId: "responsible-user" });
+    await db.insert(agents).values({ id: agentId, companyId, name: "Reviewer fixture", role: "engineer", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } }, permissions: {} });
+    await db.insert(issues).values({ id: issueId, companyId, title: "Dispatch race", status: "todo", priority: "medium", assigneeAgentId: agentId, responsibleUserId: "responsible-user" });
+    let injected = false;
+    const descriptor = { owner: { agentId }, action: "Wait for external evidence" };
+    heartbeat = heartbeatService(db, { beforeChatControlRecoveryCheck: async (input) => {
+      if (input.issueId === issueId && input.stage === stage && !injected) {
+        injected = true;
+        await db.update(issues).set({ status: "blocked", unblockDescriptor: descriptor }).where(eq(issues.id, issueId));
+      }
+    } });
+    const commentId = randomUUID();
+    if (comment) await db.insert(issueComments).values({ id: commentId, companyId, issueId, authorType: "user", authorUserId: "responsible-user", body: "Explain current progress." });
+    const reason = comment ? "issue_commented" : "issue_continuation_needed";
+    const run = await heartbeat.wakeup(agentId, { source: "automation", triggerDetail: "system", reason,
+      payload: { issueId, ...(comment ? { commentId } : {}) }, contextSnapshot: { issueId, wakeReason: reason } });
+    expect(run).not.toBeNull();
+    expect(await waitForCondition(async () => {
+      const row = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id)).then(rows => rows[0]);
+      return row != null && !["queued", "running"].includes(row.status);
+    }, 10000)).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(run!.id);
+    expect(injected).toBe(true);
+    expect(await issueService(db).getById(issueId)).toMatchObject({ status: "blocked", unblockDescriptor: descriptor });
+    if (comment && stage === "claim") {
+      expect(mockAdapterExecute).toHaveBeenCalledTimes(1);
+      const call = mockAdapterExecute.mock.calls[0] as unknown as [{ context: Record<string, unknown> }];
+      expect(call[0].context).toMatchObject({ dependencyBlockedInteraction: true, unblockDescriptor: descriptor });
+      expect(call[0].context.paperclipHarnessCheckedOut).not.toBe(true);
+      expect(await issueService(db).getById(issueId)).toMatchObject({ checkoutRunId: null });
+    } else {
+      expect(mockAdapterExecute).not.toHaveBeenCalled();
+    }
+  });
+
   it("keeps descriptor-only comment triage blocked and resumes only after explicit resolution", async () => {
     const companyId = randomUUID();
     const agentId = randomUUID();
@@ -212,6 +282,17 @@ describeEmbeddedPostgres("heartbeat dependency-aware queued run selection", () =
     await svc.addComment(issueId, "Verified finding resolved: receipt evidence-123", { userId: "responsible-user" });
     await svc.update(issueId, { status: "todo" });
     expect(await svc.checkout(issueId, agentId, ["todo"], null)).toMatchObject({ status: "in_progress", unblockDescriptor: null });
+    const resumed = await heartbeat.wakeup(agentId, {
+      source: "automation", triggerDetail: "system", reason: "issue_continuation_needed",
+      payload: { issueId }, contextSnapshot: { issueId, wakeReason: "issue_continuation_needed" },
+    });
+    expect(resumed).not.toBeNull();
+    expect(await waitForCondition(async () => {
+      const row = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, resumed!.id)).then(rows => rows[0]);
+      return row?.status === "succeeded";
+    }, 10000)).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(resumed!.id);
+    expect(mockAdapterExecute).toHaveBeenCalledTimes(2);
   });
 
   it("dispatches and coalesces durable native status wake intents into one heartbeat run", async () => {
