@@ -319,6 +319,7 @@ function createRunContextDb(
   runAgentOrRows: string | Record<string, unknown>[] = ownerAgentId,
   runId: string = ownerRunId,
   chatBindings: Array<{ id: string; companyId: string; issueId: string; state: string }> = [],
+  noPendingWaits = false,
 ) {
   const chatBindingQueries: ReturnType<PgDialect["sqlToQuery"]>[] = [];
   const runRows = Array.isArray(runAgentOrRows)
@@ -373,7 +374,7 @@ function createRunContextDb(
     transaction: async (callback: (tx: typeof dbStub) => Promise<unknown>) => callback(dbStub),
     select: vi.fn((selection: Record<string, unknown> = {}) => ({
       from: vi.fn((table: Parameters<typeof getTableName>[0]) =>
-        buildQuery(selection, getTableName(table) === "chat_conversations", getTableName(table) === "issue_recovery_actions")),
+        buildQuery(selection, getTableName(table) === "chat_conversations", getTableName(table) === "issue_recovery_actions" || (noPendingWaits && ["issue_thread_interactions", "issue_approvals"].includes(getTableName(table))))),
     })),
     insert: vi.fn(() => ({ values: vi.fn(async () => undefined) })),
   };
@@ -1702,6 +1703,7 @@ describe("agent issue mutation checkout ownership", () => {
   it.each([
     ["board", "board"],
     ["a company user", { userId: "board-user" }],
+    ["another agent", { agentId: peerAgentId }],
   ])("rejects an agent naming %s as unblock owner", async (_label, unblockOwner) => {
     mockIssueService.getById.mockResolvedValue(makeIssue({ status: "in_progress" }));
 
@@ -1718,6 +1720,7 @@ describe("agent issue mutation checkout ownership", () => {
   it.each([
     ["board", "board"],
     ["a company user", { userId: "board-user" }],
+    ["another agent", { agentId: peerAgentId }],
   ])("rejects an agent changing an already-blocked issue owner to %s", async (_label, unblockOwner) => {
     mockIssueService.getById.mockResolvedValue(makeIssue({ status: "blocked" }));
 
@@ -1727,6 +1730,28 @@ describe("agent issue mutation checkout ownership", () => {
 
     expect(res.status, JSON.stringify(res.body)).toBe(403);
     expect(res.body.error).toBe("Agents may only name themselves as an unblock owner");
+    expect(mockIssueService.update).not.toHaveBeenCalled();
+  });
+
+  it("retains a manager-owned descriptor when the assignee restores blocked status", async () => {
+    const unblockDescriptor = { owner: { agentId: peerAgentId }, action: "Manager must resolve the finding" };
+    const existing = makeIssue({ status: "in_progress", unblockDescriptor });
+    mockIssueService.getById.mockResolvedValue(existing);
+    mockIssueService.update.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({ ...existing, ...patch }));
+
+    const res = await request(await createApp(ownerActor(), createRunContextDb({}, ownerAgentId, ownerRunId, [], true))).patch(`/api/issues/${issueId}`).send({ status: "blocked" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.unblockDescriptor).toEqual(unblockDescriptor);
+    expect(mockIssueService.update.mock.calls[0]?.[1]).not.toHaveProperty("unblockDescriptor");
+  });
+
+  it("does not fall back to a persisted descriptor when explicit null removes it", async () => {
+    mockIssueService.getById.mockResolvedValue(makeIssue({
+      status: "in_progress",
+      unblockDescriptor: { owner: { agentId: peerAgentId }, action: "Manager must resolve the finding" },
+    }));
+    const res = await request(await createApp(ownerActor(), createRunContextDb({}, ownerAgentId, ownerRunId, [], true))).patch(`/api/issues/${issueId}`).send({ status: "blocked", unblockDescriptor: null });
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
     expect(mockIssueService.update).not.toHaveBeenCalled();
   });
 

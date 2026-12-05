@@ -7349,12 +7349,14 @@ export function issueService(db: Db) {
     actorAgentId: string;
     actorRunId: string;
     expectedCheckoutRunId: string;
+    requireResolvedDescriptor?: boolean;
   }) {
     return db.transaction(async (tx) => {
       const lockedIssue = await tx
         .select({
           id: issues.id,
           status: issues.status,
+          unblockDescriptor: issues.unblockDescriptor,
           assigneeAgentId: issues.assigneeAgentId,
           checkoutRunId: issues.checkoutRunId,
           executionRunId: issues.executionRunId,
@@ -7368,6 +7370,7 @@ export function issueService(db: Db) {
       }
 
       if (
+        (input.requireResolvedDescriptor && lockedIssue.unblockDescriptor != null) ||
         lockedIssue.status !== "in_progress" ||
         lockedIssue.assigneeAgentId !== input.actorAgentId ||
         lockedIssue.checkoutRunId !== input.expectedCheckoutRunId
@@ -11167,11 +11170,14 @@ export function issueService(db: Db) {
       checkoutRunId: string | null,
     ) => {
       const issueCompany = await db
-        .select({ companyId: issues.companyId })
+        .select({ companyId: issues.companyId, unblockDescriptor: issues.unblockDescriptor })
         .from(issues)
         .where(eq(issues.id, id))
         .then((rows) => rows[0] ?? null);
       if (!issueCompany) throw notFound("Issue not found");
+      if (issueCompany.unblockDescriptor != null) {
+        throw conflict("Issue checkout conflict", { issueId: id, reason: "unblock_descriptor_pending" });
+      }
       await assertAssignableAgent(db, issueCompany.companyId, agentId, {
         kind: "work",
       });
@@ -11258,6 +11264,7 @@ export function issueService(db: Db) {
         .where(
           and(
             eq(issues.id, id),
+            isNull(issues.unblockDescriptor),
             inArray(issues.status, expectedStatuses),
             or(isNull(issues.assigneeAgentId), sameRunAssigneeCondition),
             executionLockCondition,
@@ -11275,6 +11282,7 @@ export function issueService(db: Db) {
         .select({
           id: issues.id,
           status: issues.status,
+          unblockDescriptor: issues.unblockDescriptor,
           assigneeAgentId: issues.assigneeAgentId,
           checkoutRunId: issues.checkoutRunId,
           executionRunId: issues.executionRunId,
@@ -11284,6 +11292,9 @@ export function issueService(db: Db) {
         .then((rows) => rows[0] ?? null);
 
       if (!current) throw notFound("Issue not found");
+      if (current.unblockDescriptor != null) {
+        throw conflict("Issue checkout conflict", { issueId: id, reason: "unblock_descriptor_pending" });
+      }
 
       if (
         current.assigneeAgentId === agentId &&
@@ -11303,6 +11314,7 @@ export function issueService(db: Db) {
           .where(
             and(
               eq(issues.id, id),
+              isNull(issues.unblockDescriptor),
               eq(issues.status, "in_progress"),
               eq(issues.assigneeAgentId, agentId),
               isNull(issues.checkoutRunId),
@@ -11329,6 +11341,7 @@ export function issueService(db: Db) {
           actorAgentId: agentId,
           actorRunId: checkoutRunId,
           expectedCheckoutRunId: current.checkoutRunId,
+          requireResolvedDescriptor: true,
         });
         if (staleAdoption.adopted) {
           const row = await db
@@ -11374,6 +11387,7 @@ export function issueService(db: Db) {
             .where(
               and(
                 eq(issues.id, id),
+                isNull(issues.unblockDescriptor),
                 inArray(issues.status, expectedStatuses),
                 eq(issues.executionRunId, current.executionRunId),
                 or(
@@ -11403,6 +11417,9 @@ export function issueService(db: Db) {
           .where(eq(issues.id, id))
           .then((rows) => rows[0] ?? null);
         if (!row) throw notFound("Issue not found");
+        if (row.unblockDescriptor != null) {
+          throw conflict("Issue checkout conflict", { issueId: id, reason: "unblock_descriptor_pending" });
+        }
         const [enriched] = await withIssueLabels(db, [row]);
         return enriched;
       }

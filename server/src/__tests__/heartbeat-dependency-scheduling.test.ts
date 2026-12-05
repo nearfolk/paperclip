@@ -28,6 +28,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { heartbeatService } from "../services/heartbeat.ts";
+import { issueService } from "../services/issues.ts";
 import { runningProcesses } from "../adapters/index.ts";
 
 const mockAdapterExecute = vi.hoisted(() =>
@@ -167,6 +168,50 @@ describeEmbeddedPostgres("heartbeat dependency-aware queued run selection", () =
 
   afterAll(async () => {
     await tempDb?.cleanup();
+  });
+
+  it("keeps descriptor-only comment triage blocked and resumes only after explicit resolution", async () => {
+    const companyId = randomUUID();
+    const agentId = randomUUID();
+    const managerId = randomUUID();
+    const issueId = randomUUID();
+    const commentId = randomUUID();
+    await db.insert(companies).values({ id: companyId, name: "Paperclip", issuePrefix: `T${companyId.slice(0, 6)}`, requireBoardApprovalForNewAgents: false, defaultResponsibleUserId: "responsible-user" });
+    await db.insert(agents).values([agentId, managerId].map((id) => ({
+      id, companyId, name: id === agentId ? "Engineer" : "Manager", role: "engineer", status: "active", adapterType: "codex_local", adapterConfig: {}, runtimeConfig: { heartbeat: { wakeOnDemand: true, maxConcurrentRuns: 1 } }, permissions: {},
+    })));
+    const unblockDescriptor = { owner: { agentId: managerId }, action: "Verify the external finding is resolved" };
+    await db.insert(issues).values({ id: issueId, companyId, title: "Descriptor wait", status: "blocked", priority: "medium", assigneeAgentId: agentId, responsibleUserId: "responsible-user", unblockDescriptor });
+    const svc = issueService(db);
+    await expect(svc.checkout(issueId, agentId, ["blocked"], null)).rejects.toMatchObject({ status: 409 });
+    expect(await heartbeat.wakeup(agentId, {
+      source: "automation", triggerDetail: "system", reason: "issue_continuation_needed",
+      payload: { issueId }, contextSnapshot: { issueId, wakeReason: "issue_continuation_needed" },
+    })).toBeNull();
+    expect(mockAdapterExecute).not.toHaveBeenCalled();
+    await db.insert(issueComments).values({ id: commentId, companyId, issueId, authorType: "user", authorUserId: "responsible-user", body: "Explain the outstanding finding." });
+    const run = await heartbeat.wakeup(agentId, {
+      source: "automation", triggerDetail: "system", reason: "issue_commented",
+      payload: { issueId, commentId }, contextSnapshot: { issueId, wakeReason: "issue_commented" },
+    });
+    expect(run).not.toBeNull();
+    expect(await waitForCondition(async () => {
+      const row = await db.select({ status: heartbeatRuns.status }).from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id)).then((rows) => rows[0]);
+      return row?.status === "succeeded";
+    })).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(run!.id);
+    const storedRun = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id)).then((rows) => rows[0]);
+    expect(storedRun?.status).toBe("succeeded");
+    expect(storedRun?.contextSnapshot).toMatchObject({ dependencyBlockedInteraction: true, unresolvedBlockerIssueIds: [], unblockDescriptor });
+    expect(storedRun?.contextSnapshot?.paperclipHarnessCheckedOut).not.toBe(true);
+    expect(mockAdapterExecute).toHaveBeenCalledTimes(1);
+    expect(await svc.getById(issueId)).toMatchObject({ status: "blocked", unblockDescriptor, checkoutRunId: null });
+
+    // The authorized status update records material resolution and uses the
+    // existing service transition to clear the descriptor before checkout.
+    await svc.addComment(issueId, "Verified finding resolved: receipt evidence-123", { userId: "responsible-user" });
+    await svc.update(issueId, { status: "todo" });
+    expect(await svc.checkout(issueId, agentId, ["todo"], null)).toMatchObject({ status: "in_progress", unblockDescriptor: null });
   });
 
   it("dispatches and coalesces durable native status wake intents into one heartbeat run", async () => {

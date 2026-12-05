@@ -6742,11 +6742,12 @@ export function shouldAutoCheckoutIssueForWake(input: {
   issueStatus: string | null;
   issueAssigneeAgentId: string | null;
   issueExecutionState?: unknown;
+  issueUnblockDescriptor?: unknown;
   isDependencyReady: boolean;
   agentId: string;
 }) {
   if (input.issueAssigneeAgentId !== input.agentId) return false;
-  if (!input.isDependencyReady) return false;
+  if (!input.isDependencyReady || input.issueUnblockDescriptor != null) return false;
   const executionState = parseIssueExecutionState(input.issueExecutionState);
   if (executionState?.status === "pending") return false;
 
@@ -10207,6 +10208,7 @@ export function heartbeatService(
         title: issues.title,
         description: issues.description,
         status: issues.status,
+        unblockDescriptor: issues.unblockDescriptor,
         workMode: issues.workMode,
         reviewPolicy: issues.reviewPolicy,
         priority: issues.priority,
@@ -16712,8 +16714,9 @@ export function heartbeatService(
       );
       const readiness = dependencyReadiness.get(issueId);
       const unresolvedBlockerCount = readiness?.unresolvedBlockerCount ?? 0;
+      const waitingIssue = await getIssueExecutionContext(run.companyId, issueId);
       if (
-        unresolvedBlockerCount > 0 &&
+        (unresolvedBlockerCount > 0 || waitingIssue?.unblockDescriptor != null) &&
         !allowsIssueInteractionWake(
           context,
           ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -19415,9 +19418,21 @@ export function heartbeatService(
             .listDependencyReadiness(agent.companyId, [issueId])
             .then((rows) => rows.get(issueId) ?? null)
         : null;
+      // Re-read the durable wait at execution time; queued context is not
+      // authority to resume work after a descriptor was added.
+      if (issueId && issueContext?.unblockDescriptor) {
+        if (!allowsIssueInteractionWake(context, ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS)) {
+          await cancelQueuedRunForBlockedDependencies(run, issueId, issueDependencyReadiness?.unresolvedBlockerIssueIds ?? []);
+          return;
+        }
+        context.dependencyBlockedInteraction = true;
+        context.unblockDescriptor = issueContext.unblockDescriptor;
+        context[PAPERCLIP_HARNESS_CHECKOUT_KEY] = false;
+      }
       if (
         issueId &&
         issueContext &&
+        !issueContext.unblockDescriptor &&
         isResolvedInteractionContinuationWakeContext(context)
       ) {
         try {
@@ -19458,6 +19473,7 @@ export function heartbeatService(
           issueStatus: issueContext.status,
           issueAssigneeAgentId: issueContext.assigneeAgentId,
           issueExecutionState: issueContext.executionState,
+          issueUnblockDescriptor: issueContext.unblockDescriptor,
           isDependencyReady:
             issueDependencyReadiness?.isDependencyReady ?? true,
           agentId: agent.id,
@@ -25682,6 +25698,7 @@ export function heartbeatService(
               companyId: issues.companyId,
               identifier: issues.identifier,
               status: issues.status,
+              unblockDescriptor: issues.unblockDescriptor,
               projectId: issues.projectId,
               projectWorkspaceId: issues.projectWorkspaceId,
               executionWorkspaceId: issues.executionWorkspaceId,
@@ -26216,9 +26233,11 @@ export function heartbeatService(
           // Blocked descendants should stay idle until the final blocker resolves.
           // Human comment/mention wakes are the exception: they may run in a
           // bounded interaction mode so the assignee can answer or triage.
+          const descriptorBlocked = issue.unblockDescriptor != null;
+          const waitingOnBlocker = descriptorBlocked ||
+            (dependencyReadiness != null && !dependencyReadiness.isDependencyReady);
           const blockedInteractionWake =
-            dependencyReadiness &&
-            !dependencyReadiness.isDependencyReady &&
+            waitingOnBlocker &&
             allowsIssueInteractionWake(
               enrichedContextSnapshot,
               ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS,
@@ -26226,29 +26245,29 @@ export function heartbeatService(
 
           if (blockedInteractionWake) {
             enrichedContextSnapshot.dependencyBlockedInteraction = true;
+            if (descriptorBlocked) enrichedContextSnapshot.unblockDescriptor = issue.unblockDescriptor;
             enrichedContextSnapshot.unresolvedBlockerIssueIds =
-              dependencyReadiness.unresolvedBlockerIssueIds;
+              dependencyReadiness?.unresolvedBlockerIssueIds ?? [];
             enrichedContextSnapshot.unresolvedBlockerCount =
-              dependencyReadiness.unresolvedBlockerCount;
+              dependencyReadiness?.unresolvedBlockerCount ?? 0;
             enrichedContextSnapshot.unresolvedBlockerSummaries =
               await listUnresolvedBlockerSummaries(
                 tx,
                 issue.companyId,
                 issue.id,
-                dependencyReadiness.unresolvedBlockerIssueIds,
+                (dependencyReadiness?.unresolvedBlockerIssueIds ?? []),
               );
           }
 
           if (
             !activeExecutionRun &&
-            dependencyReadiness &&
-            !dependencyReadiness.isDependencyReady &&
+            waitingOnBlocker &&
             !blockedInteractionWake
           ) {
             await recordExecutionWait(tx as unknown as Db, {
               issueId: issue.id,
               coalesce: coalesceExecutionWait,
-              condition: { unresolvedBlockerIssueIds: [...dependencyReadiness.unresolvedBlockerIssueIds].sort() },
+              condition: { unresolvedBlockerIssueIds: [...(dependencyReadiness?.unresolvedBlockerIssueIds ?? [])].sort() },
               request: {
                 ...durableReceiptFields,
                 companyId: agent.companyId,
@@ -26260,7 +26279,7 @@ export function heartbeatService(
                   ...(payload ?? {}),
                   issueId,
                   unresolvedBlockerIssueIds:
-                    dependencyReadiness.unresolvedBlockerIssueIds,
+                    (dependencyReadiness?.unresolvedBlockerIssueIds ?? []),
                 },
                 status: "skipped",
                 requestedByActorType: opts.requestedByActorType ?? null,

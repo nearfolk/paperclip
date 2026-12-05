@@ -12422,6 +12422,25 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     if (retryRun) await waitForRunToSettle(heartbeat, retryRun.id);
   });
 
+  it.each(["succeeded", "failed"] as const)("does not recover a descriptor-backed wait after a %s terminal run", async (runStatus) => {
+    const { agentId, issueId, runId } = await seedStrandedIssueFixture({
+      status: "in_progress", runStatus, livenessState: "advanced",
+      runSource: "issue.productive_terminal_continuation_recovery",
+    });
+    const unblockDescriptor = { owner: { agentId }, action: "Resolve the external finding" };
+    await db.update(issues).set({ unblockDescriptor }).where(eq(issues.id, issueId));
+    const heartbeat = heartbeatService(db);
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      const result = await heartbeat.reconcileStrandedAssignedIssues();
+      expect(result.continuationRequeued).toBe(0);
+      expect(result.escalated).toBe(0);
+    }
+    const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs.map((run) => run.id)).toEqual([runId]);
+    const row = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]);
+    expect(row?.unblockDescriptor).toEqual(unblockDescriptor);
+  });
+
   it("leaves the productive-but-stranded continuation path unchanged under the new classifier", async () => {
     const { agentId, issueId, runId } = await seedStrandedIssueFixture({
       status: "in_progress",
