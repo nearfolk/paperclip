@@ -13015,6 +13015,12 @@ export function issueRoutes(
       if (updateFields.unblockDescriptor && nextStatus !== "blocked") {
         throw unprocessable("unblockDescriptor requires blocked status");
       }
+      // Omission retains stored ownership; explicit null removes the descriptor.
+      // Authorize only a submitted descriptor below, never re-authorize an
+      // unchanged manager-owned descriptor on a status-only repair.
+      const effectiveDescriptor = updateFields.unblockDescriptor === undefined
+        ? existing.unblockDescriptor
+        : updateFields.unblockDescriptor;
       const descriptor = updateFields.unblockDescriptor ?? null;
       if (descriptor && typeof descriptor === "object") {
         const owner = descriptor.owner;
@@ -13123,7 +13129,7 @@ export function issueRoutes(
           !hasUnresolvedBlocker &&
           !pendingInteraction &&
           !pendingApproval &&
-          !descriptor
+          !effectiveDescriptor
         ) {
           res.status(422).json({
             error:

@@ -144,6 +144,8 @@ describe("ConnectClientDialog", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Token eligibility must not depend on the date the suite runs.
+    vi.useFakeTimers({ toFake: ["Date"] });
     copyTextMock.mockResolvedValue(undefined);
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -153,9 +155,15 @@ describe("ConnectClientDialog", () => {
   afterEach(() => {
     flushSync(() => root.unmount());
     container.remove();
+    vi.useRealTimers();
   });
 
-  it("copies a complete client snippet with the selected token and explains the gateway boundary", async () => {
+  it.each([
+    { now: "2026-11-30T23:59:59.999Z", canCopy: true },
+    { now: "2026-12-01T00:00:00.000Z", canCopy: false },
+    { now: "2026-12-05T00:00:00.000Z", canCopy: false },
+  ])("enforces token expiry when copying a complete client snippet at $now", async ({ now, canCopy }) => {
+    vi.setSystemTime(new Date(now));
     const persisted = storedToken();
     const created = { ...persisted, token: "pcgw_FULL_SECRET" } satisfies ToolMcpGatewayTokenCreated;
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -178,13 +186,21 @@ describe("ConnectClientDialog", () => {
     expect(container.textContent).toContain("does not give it access to Paperclip or skills");
     const copyButton = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Copy");
     if (!copyButton) throw new Error("snippet copy button missing");
+    expect(copyButton.disabled).toBe(!canCopy);
     copyButton.click();
     await new Promise((resolve) => window.setTimeout(resolve, 0));
 
+    expect(container.textContent).not.toContain("pcgw_FULL_SECRET");
+    if (!canCopy) {
+      expect(copyTextMock).not.toHaveBeenCalled();
+      expect(container.textContent).toContain("Issue a token before copying a snippet");
+      return;
+    }
+
+    expect(copyTextMock).toHaveBeenCalledTimes(1);
     expect(copyTextMock).toHaveBeenCalledWith(expect.stringContaining('"Authorization": "Bearer pcgw_FULL_SECRET"'));
     expect(copyTextMock).toHaveBeenCalledWith(expect.stringContaining(
       `${window.location.origin}/api/tool-gateway/gateways/public-1/mcp`,
     ));
-    expect(container.textContent).not.toContain("pcgw_FULL_SECRET");
   });
 });

@@ -11813,13 +11813,19 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
     },
   );
 
-  it.each(["admitted", "historical"] as const)(
-    "does not acquire a new chat gate lock for protected native recovery: %s",
-    async (admission) => {
+  it.each([
+    { admission: "admitted", addDescriptor: false },
+    { admission: "historical", addDescriptor: false },
+    { admission: "admitted", addDescriptor: true },
+    { admission: "historical", addDescriptor: true },
+  ] as const)(
+    "serializes protected native recovery with descriptor writes: $admission / $addDescriptor",
+    async ({ admission, addDescriptor }) => {
       await withTempPaperclipHome(async () => {
         await fs.mkdir(resolvePaperclipInstanceRoot(), { recursive: true });
         const { source, child } = await seedPreparedChatRecovery(admission);
         let release!: () => void;
+        const descriptor = { owner: { agentId: source.agentId }, action: "Wait for verified evidence" };
         let locked: Promise<unknown> | undefined;
         const held = new Promise<void>((resolve) => {
           release = resolve;
@@ -11841,6 +11847,9 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
                 .from(issues)
                 .where(eq(issues.id, source.issueId))
                 .for("update");
+              if (addDescriptor) await tx.update(issues)
+                .set({ status: "blocked", unblockDescriptor: descriptor })
+                .where(eq(issues.id, source.issueId));
               ready();
               await held;
             });
@@ -11856,13 +11865,27 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
               kind: "bootstrap_incomplete",
             }),
           ]);
-          await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(1), {
-            timeout: 3_000,
-          });
+          // The old test required immediate dispatch under a held issue lock.
+          // Descriptor writes now share that lock with final native entry.
+          await vi.waitFor(async () => {
+            const [row] = await db.execute<{ waiting: boolean }>(sql`
+              SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND query ILIKE '%issues%' AND query ILIKE '%for update%') AS waiting
+            `);
+            expect(row?.waiting).toBe(true);
+          }, { timeout: 3_000 });
+          expect(factory).not.toHaveBeenCalled();
         } finally {
           release();
           await locked;
           await heartbeat.drainActiveRunExecutions();
+        }
+        expect(factory).toHaveBeenCalledTimes(addDescriptor ? 0 : 1);
+        if (addDescriptor) {
+          expect(await heartbeat.getRun(child.runId)).toMatchObject({ status: "cancelled", errorCode: "issue_not_in_progress" });
+          expect((await db.select().from(issues).where(eq(issues.id, source.issueId)))[0])
+            .toMatchObject({ status: "blocked", unblockDescriptor: descriptor });
         }
         expect((await heartbeat.getRun(child.runId))?.errorCode).not.toBe(
           CHAT_CONTROL_RECOVERY_UNRESOLVED_CODE,
@@ -12420,6 +12443,25 @@ describeEmbeddedPostgres("heartbeat orphaned process recovery", () => {
       source: "issue.productive_terminal_continuation_recovery",
     });
     if (retryRun) await waitForRunToSettle(heartbeat, retryRun.id);
+  });
+
+  it.each(["succeeded", "failed"] as const)("does not recover a descriptor-backed wait after a %s terminal run", async (runStatus) => {
+    const { agentId, issueId, runId } = await seedStrandedIssueFixture({
+      status: "in_progress", runStatus, livenessState: "advanced",
+      runSource: "issue.productive_terminal_continuation_recovery",
+    });
+    const unblockDescriptor = { owner: { agentId }, action: "Resolve the external finding" };
+    await db.update(issues).set({ unblockDescriptor }).where(eq(issues.id, issueId));
+    const heartbeat = heartbeatService(db);
+    for (let sweep = 0; sweep < 2; sweep += 1) {
+      const result = await heartbeat.reconcileStrandedAssignedIssues();
+      expect(result.continuationRequeued).toBe(0);
+      expect(result.escalated).toBe(0);
+    }
+    const runs = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.agentId, agentId));
+    expect(runs.map((run) => run.id)).toEqual([runId]);
+    const row = await db.select().from(issues).where(eq(issues.id, issueId)).then((rows) => rows[0]);
+    expect(row?.unblockDescriptor).toEqual(unblockDescriptor);
   });
 
   it("leaves the productive-but-stranded continuation path unchanged under the new classifier", async () => {

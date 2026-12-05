@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { hasConversationContinuationPolicy } from "../../../services/conversation-continuation.js";
 import { getExecutionBlocker } from "../../../services/execution-blocker.js";
 import { and, asc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
@@ -897,6 +898,18 @@ export function createPostgresRunDispatchAdapter(
     const contextSnapshot = parseObject(run.contextSnapshot);
     const issueId = readNonEmptyString(contextSnapshot.issueId);
     if (!issueId) return { issueId: null, decision: { stale: false as const } };
+    const issue = await tx.select({ unblockDescriptor: issues.unblockDescriptor })
+      .from(issues)
+      .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+      .then((rows) => rows[0] ?? null);
+    if (issue?.unblockDescriptor != null &&
+        !allowsIssueInteractionWake(contextSnapshot, ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS)) {
+      return { issueId, decision: { stale: true as const,
+        errorCode: "issue_not_in_progress" as const,
+        reason: "Cancelled because the issue has an unresolved unblock descriptor",
+        details: { issueId, descriptorBlocked: true },
+      } };
+    }
     const recovery = await getExecutionBlocker(tx, run.companyId, issueId);
     if (recovery) return { issueId, decision: { stale: true as const,
       errorCode: "execution_reconciliation_required" as const, reason: recovery.nextAction,
@@ -952,7 +965,7 @@ export function createPostgresRunDispatchAdapter(
         input.now,
       );
       const decision =
-        !initialDecision.stale && issueId
+        !initialDecision.stale && issueId && input.requireExecutionLock !== false
           ? await tx
               .select({ executionRunId: issues.executionRunId })
               .from(issues)
@@ -985,6 +998,31 @@ export function createPostgresRunDispatchAdapter(
           input.now,
         );
         return { dispatched: false as const, cancellation };
+      }
+
+      if (issueId) {
+        // The issue row stays locked through the synchronous handoff. Ordinary
+        // UPDATEs of status/descriptor take this same row lock, so a committed
+        // wait cannot slip between this read and adapter/native entry.
+        const issue = await tx.select({ unblockDescriptor: issues.unblockDescriptor })
+          .from(issues)
+          .where(and(eq(issues.id, issueId), eq(issues.companyId, run.companyId)))
+          .then((rows) => rows[0] ?? null);
+        if (issue?.unblockDescriptor != null && !(
+          allowsIssueInteractionWake(parseObject(run.contextSnapshot), ISSUE_TREE_CONTROL_INTERACTION_WAKE_REASONS) &&
+          input.preparedBlockedInteraction &&
+          isDeepStrictEqual(input.preparedBlockedInteraction.unblockDescriptor, issue.unblockDescriptor)
+        )) {
+          // A prompt prepared before this wait is unsafe even for a comment.
+          // Do not upgrade already-built native/legacy input to productive work.
+          const cancellation = await cancelStaleRunInTx(tx, run, issueId, {
+            stale: true,
+            errorCode: "issue_not_in_progress",
+            reason: "Cancelled because the prepared execution does not match the current descriptor-backed wait",
+            details: { issueId, descriptorBlocked: true },
+          }, input.expectedStatus, input.now);
+          return { dispatched: false as const, cancellation };
+        }
       }
 
       // Hand off while ownership is still locked, but do not await the provider

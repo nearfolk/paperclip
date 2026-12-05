@@ -4194,6 +4194,12 @@ export function recoveryService(
     }
 
     for (const issue of candidates) {
+      // A descriptor is a durable wait even if an earlier checkout changed
+      // status to in_progress. Comments are not evidence that it was resolved.
+      if (issue.unblockDescriptor != null) {
+        result.skipped += 1;
+        continue;
+      }
       const executionState =
         issue.status === "in_review"
           ? parseIssueExecutionState(issue.executionState)
