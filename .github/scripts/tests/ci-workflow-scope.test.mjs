@@ -22,4 +22,7 @@ test('privileged freshness executes only immutable base code with ephemeral cred
   assert.match(source, /persist-credentials: false/);
   assert.match(source, /GH_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(source, /pull_request\.head|pnpm install|secrets\./);
+  // A selected dispatch ref would make github.sha candidate-controlled.
+  const triggers = source.split(/^permissions:/m)[0];
+  assert.deepEqual([...triggers.matchAll(/^  ([a-z_]+):/gm)].map(m => m[1]), ['pull_request_target', 'push']);
 });

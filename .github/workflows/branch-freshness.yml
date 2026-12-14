@@ -5,7 +5,6 @@ on:
     branches: [master, review/validated-run-writes-base, review/progress-controls-base]
   push:
     branches: [master, review/validated-run-writes-base, review/progress-controls-base]
-  workflow_dispatch:
 permissions:
   contents: read
   pull-requests: read

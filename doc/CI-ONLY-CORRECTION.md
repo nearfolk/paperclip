@@ -28,7 +28,7 @@ The final head and full diff are recorded in the task evidence after commit.
 | Quality reporting | Pair checked before comment pagination | Recheck after pagination, immediately before a write. |
 | Review authentication | Candidate uses ephemeral token and immutable base; both observed base versions request absent inherited App key | Preserve candidate workflow. No unchanged rerun or key procurement. Bootstrap remains blocked as described below. |
 | CI mapping | 17 ordinary jobs; master trigger only | Add both named review bases; pin new workflow digest. Missing, skipped, pending, failed, duplicate or unexpected jobs remain blocking. |
-| Freshness | No dedicated status; empty status array accepted; master hardcoded | Require latest successful `branch-freshness` from repository Actions, bound to exact head URL and `base:<SHA>`. Require fresh compare and final ref/PR rechecks. Producer executes only immutable base code. |
+| Freshness | No dedicated status; empty status array accepted; master hardcoded | Require latest successful `branch-freshness` from repository Actions, bound to exact head URL and `base:<SHA>`. Require fresh compare and final ref/PR rechecks. Manual dispatch removed after independent F1; only approved base pushes and PR events trigger immutable base execution. |
 | Lockfile | Shared force-pushed bot branch, auto-merge, branch-name policy exception | Remove writes and merges from refresh workflow. Produce hash/input-bound artifact on each applicable base. Remove branch-name exception. Manual edits remain rejected. Promotion is blocked pending an explicit narrow policy adjustment. |
 | Current authority | Unsupported `/source-history` plus unavailable historical trust metadata | Read issue/comments/activity/interactions twice, including ancestors. Preserve unknown-author negative description evidence. Report `historyComplete:false`; do not fabricate revision, author, timestamp or trust. Existing protected guard still rejects. |
 | Negative history | Ten manifest verdicts | Add missing eleventh original verdict, retaining all prior records, body hashes and finding IDs. No retraction is authored by implementation. |
@@ -82,6 +82,35 @@ The last comment has no numbered F labels; its inventory key identifies its
 explicit activation blocker, not an invented original-author finding number.
 All original comment bodies remain authoritative.
 
+## Independent findings and dispatch correction
+
+The completed independent QA/security findings review on
+[LIV-12121](/LIV/issues/LIV-12121#comment-428907d6-6b81-4c40-8f42-d611b33fbb20)
+is **FAIL** at H `0a5e7b69cbbbd16af899b955d3ed9d57565987c3`,
+B `916c13501f80c7d1d659b89e4a06dc47366aa80f`. Completion of that findings
+deliverable is not a release handoff. Its original author explicitly retained
+all eleven composite FAILs. The required-history manifest now preserves this
+twelfth FAIL, with its original comment hash and all three findings.
+
+| Finding | Current author disposition; independent re-review required |
+|---|---|
+| F1: manual freshness dispatch executes the selected branch/tag with status-write permission | Remove `workflow_dispatch` from the workflow and reject it in `refreshEvent` before API access. Push events require an exact approved branch ref matching the event payload. Retain immutable checkout. Tests reject candidate branches, tags (including a tag named master), case variants, missing refs and mismatched refs with zero API calls; all three approved base pushes and PR events still refresh. |
+| F2: live authority unavailable | Retained. The existing selected live re-attestation contract is direction, not an implemented positive path. The precise missing fact is launch-bound evidence that each receipt's authenticated execution was authorized and outside low-trust/review-contained promotion. Current run identity/configuration cannot establish that fact. No replacement attestation mechanism or repeated broad design decision is introduced. |
+| F3: per-base bootstrap and lockfile promotion | Retained. All three bases lack the producer and use inherited review authentication. Protected installation and run/base/hash-bound artifact promotion remain with CTO under the existing pending policy interaction. |
+
+The original-author reconciliation at that measured H verified the immutable
+scanner/dependency corrections and negative authority rejection coverage. It
+retained the operational handoff/authority constraints. The removed producer
+finding remains non-applicable to this bounded diff, not a producer PASS.
+The complete eleven-row disposition remains in the linked original verdict;
+none is retracted or promoted to acceptance for the new head by this document.
+
+This follow-up is additive in a second fresh worktree from the measured H. It
+preserves both original worktrees and the earlier CI-only candidate. No manual
+dispatch is needed or supported. After protected installation, approved base
+pushes and normal PR events maintain freshness; this source change does not
+install itself or supply a missing live status.
+
 ## Exact unsupported predicates and smallest decisions
 
 1. **Current authority.** CTO's supported-route probe received HTTP 404
@@ -94,11 +123,14 @@ All original comment bodies remain authoritative.
    `evaluateRecordAuthority` requires `historyComplete === true`;
    `authenticateRecord` requires write-time provenance and the matching trust
    snapshot. Current APIs cannot prove those predicates. The guard blocks
-   before eligibility. Smallest CEO/CTO decision: specify whether the bounded
-   existing issue/comment/activity/interaction/run evidence contract may replace
-   those unavailable historical predicates while retaining every known FAIL,
-   hold, author-specific retraction, independent review and operator gate.
-   Do not manufacture those fields or build a new provenance/runtime service.
+   before eligibility. The [selected CI-only evidence contract](/LIV/issues/LIV-11629#document-ci-only-evidence-contract)
+   already describes a single-release live path; do not request that broad
+   choice again. Its required launch-bound authorization/trust fact is still
+   unavailable from these current reads, and its positive path is not
+   implemented here. CTO must resolve that concrete evidence constraint within
+   the current scope. The existing policy interaction remains pending; no
+   duplicate decision request is created. Do not manufacture fields or build a
+   new provenance/runtime service.
 2. **Bootstrap.** Old bases cannot run a freshness producer that is not installed.
    The old missing-App-key exception only covers PR #7/master at the recorded
    base, and does not waive freshness. Fresh source reads are not a protected

@@ -38,6 +38,40 @@ for (const [name, mutate] of [
 test('base push checks all applicable PRs even if one comparison fails', async () => {
   let failed = false;
   const x = fixture('master', p => { if (!failed && p.includes('/compare/')) { failed = true; throw new Error('behind'); } });
-  await assert.rejects(refreshEvent({ GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: '123' }, {}, async (...args) => args[0].includes('/pulls?') ? [{ number: 7, base: { ref: 'master' } }, { number: 8, base: { ref: 'master' } }] : x.fetch(...args)));
+  await assert.rejects(refreshEvent({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/master', GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: '123' }, { ref: 'refs/heads/master' }, async (...args) => args[0].includes('/pulls?') ? [{ number: 7, base: { ref: 'master' } }, { number: 8, base: { ref: 'master' } }] : x.fetch(...args)));
   assert.deepEqual(x.statuses.map(s => s.state), ['pending', 'error', 'pending', 'success']);
+});
+for (const ref of ['refs/heads/candidate', 'refs/tags/master', ...BASES.map(b => `refs/heads/${b}`)]) {
+  test(`manual dispatch rejects ${ref} before any API access`, async () => {
+    let calls = 0;
+    await assert.rejects(refreshEvent({ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: ref,
+      GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: '123' }, { ref }, async () => { calls++; return []; }), /Unsupported freshness event/);
+    assert.equal(calls, 0);
+  });
+}
+for (const [ref, eventRef] of [
+  ['refs/heads/candidate', 'refs/heads/candidate'],
+  ['refs/tags/master', 'refs/tags/master'],
+  ['refs/heads/MASTER', 'refs/heads/MASTER'],
+  ['refs/heads/master', 'refs/heads/candidate'],
+  [undefined, 'refs/heads/master'],
+  ['refs/heads/master', undefined],
+]) test(`base push rejects untrusted or inconsistent ref ${ref}/${eventRef} before API access`, async () => {
+  let calls = 0;
+  await assert.rejects(refreshEvent({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref,
+    GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: '123' }, { ref: eventRef }, async () => { calls++; return []; }), /Unsupported freshness push ref/);
+  assert.equal(calls, 0);
+});
+for (const ref of BASES) test(`approved base push ${ref} refreshes applicable PRs`, async () => {
+  const x = fixture(ref);
+  await refreshEvent({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: `refs/heads/${ref}`,
+    GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: '123' }, { ref: `refs/heads/${ref}` },
+  async (...args) => args[0].includes('/pulls?') ? [{ number: 7, base: { ref } }] : x.fetch(...args));
+  assert.deepEqual(x.statuses.map(s => s.state), ['pending', 'success']);
+});
+test('PR event still refreshes its immutable pair', async () => {
+  const x = fixture();
+  await refreshEvent({ GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REPOSITORY: repo,
+    GITHUB_RUN_ID: '123' }, { number: 7 }, x.fetch);
+  assert.deepEqual(x.statuses.map(s => s.state), ['pending', 'success']);
 });

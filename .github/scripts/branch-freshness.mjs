@@ -32,7 +32,11 @@ export async function refreshEvent(env, event, fetch = ghFetch) {
   let numbers;
   if (env.GITHUB_EVENT_NAME === 'pull_request_target') numbers = [event.number];
   else {
-    if (!['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME)) throw new Error('Unsupported freshness event');
+    // Manual dispatch selects an arbitrary branch/tag for github.sha. It must
+    // never execute that ref's script with status-write permission.
+    if (env.GITHUB_EVENT_NAME !== 'push') throw new Error('Unsupported freshness event');
+    if (!BASES.some(base => env.GITHUB_REF === `refs/heads/${base}`) || event.ref !== env.GITHUB_REF)
+      throw new Error('Unsupported freshness push ref');
     const prs = [];
     for (let page = 1; ; page++) {
       const rows = await fetch(`/repos/${repo}/pulls?state=open&per_page=100&page=${page}`, token);
