@@ -1,0 +1,489 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fork-release-record v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "verdict"
+        },
+        "repository": {
+          "const": "nearfolk/paperclip"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "gateIssueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_:-]+$"
+        },
+        "manifestDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action": {
+          "const": "protected_merge"
+        },
+        "role": {
+          "enum": [
+            "qa",
+            "security",
+            "team"
+          ]
+        },
+        "result": {
+          "enum": [
+            "PASS",
+            "FAIL"
+          ]
+        },
+        "requiredReviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "enum": [
+                  "qa",
+                  "security",
+                  "team"
+                ]
+              },
+              "ticketId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              },
+              "reviewerId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              }
+            },
+            "required": [
+              "role",
+              "ticketId",
+              "reviewerId"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "reviewRationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mappingDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bootstrap": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "repository",
+        "pr",
+        "head",
+        "base",
+        "gateIssueId",
+        "manifestDigest",
+        "action",
+        "role",
+        "result",
+        "requiredReviews",
+        "reviewRationale",
+        "mappingDigest",
+        "bootstrap",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "retract_failure"
+        },
+        "repository": {
+          "const": "nearfolk/paperclip"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "gateIssueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_:-]+$"
+        },
+        "manifestDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action": {
+          "const": "protected_merge"
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_:-]+$"
+            },
+            "commentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "descriptionRevision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bodySha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "findingIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "issueId",
+            "commentId",
+            "descriptionRevision",
+            "bodySha256",
+            "findingIds"
+          ],
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "repository",
+        "pr",
+        "head",
+        "base",
+        "gateIssueId",
+        "manifestDigest",
+        "action",
+        "source",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "clear_restriction"
+        },
+        "repository": {
+          "const": "nearfolk/paperclip"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "gateIssueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_:-]+$"
+        },
+        "manifestDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action": {
+          "const": "protected_merge"
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_:-]+$"
+            },
+            "commentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "descriptionRevision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bodySha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "findingIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "issueId",
+            "commentId",
+            "descriptionRevision",
+            "bodySha256",
+            "findingIds"
+          ],
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "repository",
+        "pr",
+        "head",
+        "base",
+        "gateIssueId",
+        "manifestDigest",
+        "action",
+        "source",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "classify_historical_source"
+        },
+        "repository": {
+          "const": "nearfolk/paperclip"
+        },
+        "pr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "gateIssueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_:-]+$"
+        },
+        "manifestDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "action": {
+          "const": "protected_merge"
+        },
+        "source": {
+          "type": "object",
+          "properties": {
+            "issueId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_:-]+$"
+            },
+            "commentId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "descriptionRevision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_:-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bodySha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "findingIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "issueId",
+            "commentId",
+            "descriptionRevision",
+            "bodySha256",
+            "findingIds"
+          ],
+          "additionalProperties": false
+        },
+        "classifications": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "findingId": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_:-]+$"
+              },
+              "disposition": {
+                "enum": [
+                  "diagnostic",
+                  "reviewer_only",
+                  "live_restriction"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "findingId",
+              "disposition",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "repository",
+        "pr",
+        "head",
+        "base",
+        "gateIssueId",
+        "manifestDigest",
+        "action",
+        "source",
+        "classifications",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

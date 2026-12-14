@@ -4,6 +4,12 @@ on:
   pull_request:
     branches:
       - master
+      - review/validated-run-writes-base
+      - review/progress-controls-base
+
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
@@ -23,16 +29,20 @@ jobs:
           fetch-depth: 0
 
       - name: Block manual lockfile edits
-        if: >-
-          github.head_ref != 'chore/refresh-lockfile' &&
-          github.event.pull_request.user.login != 'dependabot[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # Diff the PR branch against its merge base so recent base-branch commits
           # do not masquerade as changes made by the PR itself.
           changed="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")"
           if printf '%s\n' "$changed" | grep -qx 'pnpm-lock.yaml'; then
-            echo "Do not commit pnpm-lock.yaml in pull requests. CI owns lockfile updates."
-            exit 1
+            trusted="$(mktemp -d)"
+            git archive "$PR_BASE_SHA" .github/scripts | tar -x -C "$trusted"
+            node "$trusted/.github/scripts/lockfile-promotion.mjs"
           fi
 
       - name: Setup pnpm
@@ -54,6 +64,9 @@ jobs:
 
       - name: Test no-git-push check
         run: node --test ./scripts/check-no-git-push.test.mjs
+
+      - name: Test review gates and protected fork activation
+        run: node --test .github/scripts/tests/*.test.mjs scripts/fork-*.test.mjs
 
       - name: Test general-server shard partition
         run: node --test ./scripts/__tests__/run-vitest-stable-shard.test.mjs
