@@ -11331,8 +11331,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
   }
 
   async function hasActionableTimerWork(agent: typeof agents.$inferSelect) {
-    const row = await db
-      .select({ id: issues.id })
+    const candidates = await db
+      .select({ id: issues.id, executionState: issues.executionState })
       .from(issues)
       .where(
         and(
@@ -11342,10 +11342,52 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
           isNull(issues.hiddenAt),
           inArray(issues.status, [...TIMER_ACTIONABLE_ISSUE_STATUSES]),
         ),
-      )
-      .limit(1)
-      .then((rows) => rows[0] ?? null);
-    return Boolean(row);
+      );
+    const readiness = await issuesSvc.listDependencyReadiness(agent.companyId, candidates.map((issue) => issue.id));
+    for (const issue of candidates) {
+      if (!readiness.get(issue.id)?.isDependencyReady) continue;
+      if (parseIssueExecutionState(issue.executionState)?.status === "pending") continue;
+      if (await treeControlSvc.getActivePauseHoldGate(agent.companyId, issue.id)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function isGenericTimerWake(source: string, context: Record<string, unknown>) {
+    return source === "timer" &&
+      !readNonEmptyString(context.issueId) &&
+      !readNonEmptyString(context.taskId) &&
+      !readNonEmptyString(context.taskKey) &&
+      !deriveCommentId(context, null);
+  }
+
+  async function suppressStaleTimerRun(
+    agent: typeof agents.$inferSelect,
+    run: typeof heartbeatRuns.$inferSelect,
+  ) {
+    if (run.invocationSource !== "timer") return false;
+    const policy = parseHeartbeatPolicy(agent);
+    const noWork = policy.skipTimerWhenNoActionableWork &&
+      isGenericTimerWake(run.invocationSource, parseObject(run.contextSnapshot)) &&
+      !(await hasActionableTimerWork(agent));
+    if (policy.enabled && !noWork) return false;
+    const reason = policy.enabled
+      ? "Cancelled timer because no dependency-ready assigned work remains"
+      : "Cancelled timer because heartbeat is disabled";
+    const errorCode = policy.enabled ? "heartbeat_timer_no_actionable_work" : "heartbeat_disabled";
+    const finishedAt = new Date();
+    const cancelled = await setRunStatus(run.id, "cancelled", { finishedAt, error: reason, errorCode });
+    await setWakeupStatus(run.wakeupRequestId, "cancelled", { finishedAt, error: reason });
+    if (cancelled) {
+      await appendRunEvent(cancelled, await nextRunEventSeq(cancelled.id), {
+        eventType: "lifecycle", stream: "system", level: "info", message: reason,
+        payload: { reason: errorCode },
+      });
+      await releaseIssueExecutionAndPromote(cancelled, { suppressImmediateRecovery: true });
+    }
+    // The caller owns the per-agent start lock. Do not recursively enter it.
+    await finalizeAgentStatus(agent.id, "cancelled");
+    return true;
   }
 
   async function markTimerHeartbeatChecked(agentId: string, source: WakeupOptions["source"]) {
@@ -11425,6 +11467,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       await cancelRunInternal(run.id, `Cancelled because the agent is not invokable: ${invokability.reason}`);
       return null;
     }
+
+    // Recheck persisted state after queue delay or process recovery, before hydration.
+    if (await suppressStaleTimerRun(agent, run)) return null;
 
     const context = parseObject(run.contextSnapshot);
     const budgetBlock = await budgets.getInvocationBlock(run.companyId, run.agentId, {
@@ -12621,6 +12666,9 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       if (failedRun) await releaseIssueExecutionAndPromote(failedRun);
       return;
     }
+
+    // A claimed run may wait before execution. Do not hydrate an obsolete timer.
+    if (await suppressStaleTimerRun(agent, run)) return;
 
     const runtime = await ensureRuntimeState(agent);
     const context = parseObject(run.contextSnapshot);
@@ -14443,6 +14491,8 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         if (managedMcpConfig) {
           adapterContext.paperclipManagedMcp = managedMcpConfig;
         }
+        const dispatchAgent = run.invocationSource === "timer" ? await getAgent(agent.id) : agent;
+        if (dispatchAgent && await suppressStaleTimerRun(dispatchAgent, run)) return;
         adapterResult = await adapter.execute({
           runId: run.id,
           agent,
@@ -16081,6 +16131,26 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       }
       issueId = readNonEmptyString(enrichedContextSnapshot.issueId) ?? issueId;
     }
+    const policy = parseHeartbeatPolicy(agent);
+
+    if (source === "timer" && !policy.enabled) {
+      await writeSkippedRequest("heartbeat.disabled");
+      return null;
+    }
+    if (source !== "timer" && !policy.wakeOnDemand) {
+      await writeSkippedRequest("heartbeat.wakeOnDemand.disabled");
+      return null;
+    }
+
+    const genericTimerWake = isGenericTimerWake(source, enrichedContextSnapshot);
+    if (policy.skipTimerWhenNoActionableWork && genericTimerWake && !(await hasActionableTimerWork(agent))) {
+      await writeSkippedHeartbeatRequest("heartbeat.timer.no_actionable_work", {
+        reason: "No assigned todo or in_progress issue is dependency-ready and unheld before timer adapter invocation.",
+      });
+      await markTimerHeartbeatChecked(agentId, source);
+      return null;
+    }
+
     const effectiveTaskKey = readNonEmptyString(enrichedContextSnapshot.taskKey) ?? taskKey;
     const sessionBefore =
       explicitResumeSession?.sessionDisplayId ??
@@ -16201,31 +16271,6 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         invalidOrgChain: invokability.invalidOrgChain,
         ...invokability.details,
       });
-    }
-
-    const policy = parseHeartbeatPolicy(agent);
-
-    if (source === "timer" && !policy.enabled) {
-      await writeSkippedRequest("heartbeat.disabled");
-      return null;
-    }
-    if (source !== "timer" && !policy.wakeOnDemand) {
-      await writeSkippedRequest("heartbeat.wakeOnDemand.disabled");
-      return null;
-    }
-
-    const genericTimerWake =
-      source === "timer" &&
-      !issueId &&
-      !wakeCommentId &&
-      !readNonEmptyString(enrichedContextSnapshot.taskId) &&
-      !readNonEmptyString(enrichedContextSnapshot.taskKey);
-    if (policy.skipTimerWhenNoActionableWork && genericTimerWake && !(await hasActionableTimerWork(agent))) {
-      await writeSkippedHeartbeatRequest("heartbeat.timer.no_actionable_work", {
-        reason: "No assigned todo or in_progress issue requires this agent before timer adapter invocation.",
-      });
-      await markTimerHeartbeatChecked(agentId, source);
-      return null;
     }
 
     if (issueId) {

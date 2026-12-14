@@ -1,8 +1,12 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   agents,
+  agentTaskSessions,
   agentWakeupRequests,
   companies,
   costEvents,
@@ -12,6 +16,8 @@ import {
   heartbeatRuns,
   issueComments,
   issueDocuments,
+  issueRelations,
+  issueTreeHolds,
   issues,
 } from "@paperclipai/db";
 import { ISSUE_CONTINUATION_SUMMARY_DOCUMENT_KEY } from "@paperclipai/shared";
@@ -150,17 +156,6 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
   }, 20_000);
 
   afterEach(async () => {
-    mockAdapterExecute.mockReset();
-    mockAdapterExecute.mockImplementation(async () => ({
-      exitCode: 0,
-      signal: null,
-      timedOut: false,
-      errorMessage: null,
-      summary: "Stale-queue invalidation test run.",
-      provider: "test",
-      model: "test-model",
-    }));
-    runningProcesses.clear();
     let idlePolls = 0;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const runs = await db
@@ -175,6 +170,19 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    const runIds = await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns);
+    await Promise.all(runIds.map(({ id }) => heartbeat.waitForRunExecutionDrain(id)));
+    mockAdapterExecute.mockReset();
+    mockAdapterExecute.mockImplementation(async () => ({
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      errorMessage: null,
+      summary: "Stale-queue invalidation test run.",
+      provider: "test",
+      model: "test-model",
+    }));
+    runningProcesses.clear();
     await new Promise((resolve) => setTimeout(resolve, 50));
     await cleanupHeartbeatInvalidationFixture(db);
   });
@@ -329,6 +337,172 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
       },
     });
     expect(runRows).toHaveLength(0);
+  });
+
+  it.each(["todo", "in_progress", "blocked"] as const)(
+    "never hydrates or invokes repeated unchanged dependency-blocked %s timer work",
+    async (status) => {
+      const { companyId, agentId } = await seedCompanyAndAgent({
+        heartbeatConfig: { enabled: true, skipTimerWhenNoActionableWork: true },
+      });
+      const blockerId = randomUUID();
+      const issueId = randomUUID();
+      await db.insert(issues).values([
+        { id: blockerId, companyId, title: "Unresolved prerequisite", status: "todo" },
+        { id: issueId, companyId, title: "Waiting work", status, assigneeAgentId: agentId },
+      ]);
+      await db.insert(issueRelations).values({ companyId, issueId: blockerId, relatedIssueId: issueId, type: "blocks" });
+      const instructionsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "timer-instructions-"));
+      const instructionsFile = path.join(instructionsRoot, "AGENTS.md");
+      await fs.writeFile(instructionsFile, "Do the assigned task.");
+      await db.update(agents).set({ adapterConfig: {
+        instructionsRootPath: instructionsRoot,
+        instructionsEntryFile: "AGENTS.md",
+        instructionsFilePath: instructionsFile,
+      } }).where(eq(agents.id, agentId));
+      const instructionReads = vi.spyOn(fs, "readFile");
+      const historyHydration = vi.fn();
+      const select = db.select.bind(db);
+      const selectSpy = vi.spyOn(db, "select").mockImplementation(((fields?: Record<string, unknown>) => {
+        if (Object.values(fields ?? {}).some((column) => [
+          issueComments.body, documents.latestBody, documentRevisions.body, agentTaskSessions.sessionParamsJson,
+        ].includes(column as never))) historyHydration();
+        return select(fields as never);
+      }) as typeof db.select);
+      try {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          // A fresh service has no process-local no-op memory to reuse.
+          const service = heartbeatService(db);
+          expect(await service.wakeup(agentId, { source: "timer", triggerDetail: "schedule" })).toBeNull();
+        }
+        expect(mockAdapterExecute).not.toHaveBeenCalled();
+        expect(historyHydration).not.toHaveBeenCalled();
+        expect(instructionReads.mock.calls.filter(([file]) => String(file) === instructionsFile)).toHaveLength(0);
+        expect(await db.select({ id: heartbeatRuns.id }).from(heartbeatRuns)).toHaveLength(0);
+        expect(await db.select({ status: agentWakeupRequests.status }).from(agentWakeupRequests))
+          .toEqual([{ status: "skipped" }, { status: "skipped" }, { status: "skipped" }]);
+      } finally {
+        selectSpy.mockRestore();
+        instructionReads.mockRestore();
+        await fs.rm(instructionsRoot, { recursive: true });
+      }
+    },
+  );
+
+  it.each(["dependencies", "disabled"] as const)("rechecks %s before claiming an old generic timer", async (change) => {
+    const { companyId, agentId } = await seedCompanyAndAgent({
+      heartbeatConfig: { enabled: change !== "disabled", skipTimerWhenNoActionableWork: true },
+    });
+    const issueId = randomUUID();
+    const blockerId = randomUUID();
+    await db.insert(issues).values([
+      { id: issueId, companyId, title: "Previously actionable", status: "todo", assigneeAgentId: agentId },
+      { id: blockerId, companyId, title: "New prerequisite", status: "todo" },
+    ]);
+    if (change === "dependencies") {
+      await db.insert(issueRelations).values({ companyId, issueId: blockerId, relatedIssueId: issueId, type: "blocks" });
+    }
+    const runId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: runId, companyId, agentId, invocationSource: "timer", triggerDetail: "schedule", status: "queued", contextSnapshot: {},
+    });
+    await heartbeatService(db).resumeQueuedRuns();
+    await heartbeat.waitForRunExecutionDrain(runId);
+    const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId));
+    expect(run.status).toBe("cancelled");
+    expect(mockAdapterExecute).not.toHaveBeenCalled();
+  });
+
+  it("does not invoke a timer when dependencies change during instruction hydration", async () => {
+    const { companyId, agentId } = await seedCompanyAndAgent({
+      heartbeatConfig: { enabled: true, skipTimerWhenNoActionableWork: true },
+    });
+    const issueId = randomUUID();
+    const blockerId = randomUUID();
+    await db.insert(issues).values([
+      { id: issueId, companyId, title: "Initially ready", status: "todo", assigneeAgentId: agentId },
+      { id: blockerId, companyId, title: "Late prerequisite", status: "todo" },
+    ]);
+    const instructionsRoot = await fs.mkdtemp(path.join(os.tmpdir(), "timer-race-"));
+    const instructionsFile = path.join(instructionsRoot, "AGENTS.md");
+    await fs.writeFile(instructionsFile, "Do the assigned task.");
+    await db.update(agents).set({ adapterConfig: {
+      instructionsRootPath: instructionsRoot, instructionsEntryFile: "AGENTS.md", instructionsFilePath: instructionsFile,
+    } }).where(eq(agents.id, agentId));
+    let dependencyAdded = false;
+    const readFile = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, "readFile").mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+      if (String(args[0]) === instructionsFile && !dependencyAdded) {
+        dependencyAdded = true;
+        await db.insert(issueRelations).values({ companyId, issueId: blockerId, relatedIssueId: issueId, type: "blocks" });
+      }
+      return readFile(...args);
+    }) as typeof fs.readFile);
+    try {
+      const run = await heartbeat.wakeup(agentId, { source: "timer", triggerDetail: "schedule" });
+      expect(run).not.toBeNull();
+      expect(await waitForCondition(async () => {
+        const [row] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, run!.id));
+        return row.status === "cancelled";
+      })).toBe(true);
+      await heartbeat.waitForRunExecutionDrain(run!.id);
+      expect(dependencyAdded).toBe(true);
+      expect(mockAdapterExecute).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      await fs.rm(instructionsRoot, { recursive: true });
+    }
+  });
+
+  it("skips held timer work and admits it after its actual dependency resolves", async () => {
+    const { companyId, agentId } = await seedCompanyAndAgent({
+      heartbeatConfig: { enabled: true, skipTimerWhenNoActionableWork: true },
+    });
+    const issueId = randomUUID();
+    const blockerId = randomUUID();
+    await db.insert(issues).values([
+      { id: issueId, companyId, title: "Waiting", status: "todo", assigneeAgentId: agentId },
+      { id: blockerId, companyId, title: "Prerequisite", status: "todo" },
+    ]);
+    const [hold] = await db.insert(issueTreeHolds).values({ companyId, rootIssueId: issueId, mode: "pause" }).returning();
+    expect(await heartbeat.wakeup(agentId, { source: "timer" })).toBeNull();
+    await db.update(issueTreeHolds).set({ status: "released" }).where(eq(issueTreeHolds.id, hold.id));
+    await db.insert(issueRelations).values({ companyId, issueId: blockerId, relatedIssueId: issueId, type: "blocks" });
+    expect(await heartbeat.wakeup(agentId, { source: "timer" })).toBeNull();
+    await db.update(issues).set({ status: "done" }).where(eq(issues.id, blockerId));
+    const run = await heartbeatService(db).wakeup(agentId, { source: "timer" });
+    expect(run).not.toBeNull();
+    expect(await waitForCondition(async () => countExecuteCallsForRun(run!.id) === 1)).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(run!.id);
+  });
+
+  it.each([
+    { source: "assignment", reason: "issue_assigned" },
+    { source: "automation", reason: "issue_commented" },
+    { source: "automation", reason: "issue_blockers_resolved" },
+    { source: "on_demand", reason: "manual" },
+  ] as const)("preserves $reason with the periodic timer disabled", async ({ source, reason }) => {
+    const { companyId, agentId } = await seedCompanyAndAgent({
+      heartbeatConfig: { enabled: false, skipTimerWhenNoActionableWork: true },
+    });
+    const issueId = randomUUID();
+    await db.insert(issues).values({
+      id: issueId, companyId, title: "Actionable assigned work", status: "todo", assigneeAgentId: agentId,
+      responsibleUserId: "responsible-user",
+    });
+    const commentId = randomUUID();
+    if (reason === "issue_commented") await db.insert(issueComments).values({
+      id: commentId, companyId, issueId, authorUserId: "responsible-user", body: "The prerequisite is ready. Please continue.",
+    });
+    const run = await heartbeat.wakeup(agentId, {
+      source, triggerDetail: source === "on_demand" ? "manual" : "system", reason,
+      payload: { issueId, ...(reason === "issue_commented" ? { commentId } : {}) },
+      requestedByActorType: "user", requestedByActorId: "responsible-user",
+    });
+    expect(run).not.toBeNull();
+    expect(await waitForCondition(async () => countExecuteCallsForRun(run!.id) === 1)).toBe(true);
+    await heartbeat.waitForRunExecutionDrain(run!.id);
+    expect(countExecuteCallsForRun(run!.id)).toBe(1);
   });
 
   it("rate-limits skipped generic timer wakes by advancing the timer baseline", async () => {
