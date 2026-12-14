@@ -146,6 +146,17 @@
         "428907d6-6b81-4c40-8f42-d611b33fbb20:F2",
         "428907d6-6b81-4c40-8f42-d611b33fbb20:F3"
       ]
+    },
+    {
+      "issueId": "256433ce-570b-4122-9004-b8976c0c5c07",
+      "commentId": "23536d16-303c-49c7-8456-32ebd8c234ca",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "220f1a39c5f6c83a666e2e5e17272392b780ea85d6b9409216f014b14cb836d6",
+      "failedHead": "ebe324936d4f1dbc2986118e68cfa512d3eb5052",
+      "findingIds": [
+        "23536d16-303c-49c7-8456-32ebd8c234ca:F2",
+        "23536d16-303c-49c7-8456-32ebd8c234ca:F3"
+      ]
     }
   ]
 }

@@ -26,3 +26,12 @@ test('privileged freshness executes only immutable base code with ephemeral cred
   const triggers = source.split(/^permissions:/m)[0];
   assert.deepEqual([...triggers.matchAll(/^  ([a-z_]+):/gm)].map(m => m[1]), ['pull_request_target', 'push']);
 });
+
+test('lockfile policy verifies from immutable base and grants no author/branch exception', () => {
+  const source = workflow('pr');
+  const policy = source.split('  typecheck_release_registry:')[0];
+  assert.match(policy, /git archive "\$PR_BASE_SHA" \.github\/scripts/);
+  assert.match(policy, /node "\$trusted\/\.github\/scripts\/lockfile-promotion\.mjs"/);
+  assert.doesNotMatch(policy, /pull_request\.user\.login|github\.head_ref/);
+  assert.match(workflow('commitperclip-review'), /actions: read/);
+});

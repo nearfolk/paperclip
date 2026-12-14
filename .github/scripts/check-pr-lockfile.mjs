@@ -14,7 +14,7 @@ export function checkLockfile(files, prAuthor, prBranch) {
     passed: false,
     failures: [
       'Manual pnpm-lock.yaml changes are rejected. CI regenerates manifest changes into the pr-lockfile artifact. ' +
-      'Base refresh artifacts require a separately reviewed promotion policy; a branch name does not authorize promotion.',
+      'Only the separate immutable CI-artifact verifier can establish promotion; a branch name does not authorize it.',
     ],
   };
 }

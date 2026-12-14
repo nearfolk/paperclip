@@ -5,8 +5,11 @@ export const HISTORY_MANIFEST_DIGEST = sha256(canonical(REQUIRED_HISTORY));
 
 // Minimum negative evidence, never an exemption or an implementation-authored
 // clearance. New failures found in any collected history are required as well.
+export function releaseManifestDigest(contract) {
+  return sha256(canonical({ history: HISTORY_MANIFEST_DIGEST, firstInstall: contract.firstInstall ?? null, lockfilePromotion: contract.lockfilePromotion ?? null }));
+}
 export function assertRequiredFailureHistory(contract, histories) {
-  if (contract.pr !== 7 || contract.manifestDigest !== HISTORY_MANIFEST_DIGEST)
+  if (!Number.isSafeInteger(contract.pr) || contract.pr <= 0 || contract.manifestDigest !== releaseManifestDigest(contract))
     throw new Error('Required evidence inventory digest mismatch');
   for (const f of REQUIRED_HISTORY.failures) {
     const history = histories.find(h => h.issue.id === f.issueId);

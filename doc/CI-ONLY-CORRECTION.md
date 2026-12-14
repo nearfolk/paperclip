@@ -26,10 +26,10 @@ The final head and full diff are recorded in the task evidence after commit.
 | Immutable scanner | Snapshot checks and bare Git complete inventory already present | Preserve six scanners. Reject non-UTF-8 Git output instead of lossy decoding. Exercise >3000 files, rename as add/delete, binary text, malformed binary, attributes and no candidate execution. |
 | Dependency caller | Orchestrator pinned; exported/standalone callers allowed mutable refs and supplied file list | Require exact H/B even for empty inventories. CLI collects its own immutable inventory and checks current pair before reporting. Typed added-file-only 404 handling stays intact. |
 | Quality reporting | Pair checked before comment pagination | Recheck after pagination, immediately before a write. |
-| Review authentication | Candidate uses ephemeral token and immutable base; both observed base versions request absent inherited App key | Preserve candidate workflow. No unchanged rerun or key procurement. Bootstrap remains blocked as described below. |
+| Review authentication | Candidate uses ephemeral token and immutable base; both observed base versions request absent inherited App key | Preserve candidate workflow. No unchanged rerun or key procurement. Per-base first-install validation is prepared below; activation remains blocked by F2 and independent gates. |
 | CI mapping | 17 ordinary jobs; master trigger only | Add both named review bases; pin new workflow digest. Missing, skipped, pending, failed, duplicate or unexpected jobs remain blocking. |
 | Freshness | No dedicated status; empty status array accepted; master hardcoded | Require latest successful `branch-freshness` from repository Actions, bound to exact head URL and `base:<SHA>`. Require fresh compare and final ref/PR rechecks. Manual dispatch removed after independent F1; only approved base pushes and PR events trigger immutable base execution. |
-| Lockfile | Shared force-pushed bot branch, auto-merge, branch-name policy exception | Remove writes and merges from refresh workflow. Produce hash/input-bound artifact on each applicable base. Remove branch-name exception. Manual edits remain rejected. Promotion is blocked pending an explicit narrow policy adjustment. |
+| Lockfile | Shared force-pushed bot branch, auto-merge, branch-name policy exception | Remove writes and merges from refresh workflow. Produce hash/input-bound artifact on each applicable base. Remove branch-name exception. Manual edits remain rejected. Promotion now verifies the installed generator, exact base/input tree, run/attempt, archive digest and lockfile bytes; installation and independent acceptance remain outstanding. |
 | Current authority | Unsupported `/source-history` plus unavailable historical trust metadata | Read issue/comments/activity/interactions twice, including ancestors. Preserve unknown-author negative description evidence. Report `historyComplete:false`; do not fabricate revision, author, timestamp or trust. Existing protected guard still rejects. |
 | Negative history | Ten manifest verdicts | Add missing eleventh original verdict, retaining all prior records, body hashes and finding IDs. No retraction is authored by implementation. |
 
@@ -56,7 +56,7 @@ check job itself does not substitute for its dedicated status. Activating on
 master does not activate either review base. A differing workflow digest must
 be independently mapped; this patch supplies no generic digest exemption.
 
-## All eleven original verdicts
+## All eleven original verdicts (retained)
 
 All records below were checked against authenticated current comment reads:
 body SHA-256 and original author match. All are authored by CodexQAEngineer
@@ -96,7 +96,7 @@ twelfth FAIL, with its original comment hash and all three findings.
 |---|---|
 | F1: manual freshness dispatch executes the selected branch/tag with status-write permission | Remove `workflow_dispatch` from the workflow and reject it in `refreshEvent` before API access. Push events require an exact approved branch ref matching the event payload. Retain immutable checkout. Tests reject candidate branches, tags (including a tag named master), case variants, missing refs and mismatched refs with zero API calls; all three approved base pushes and PR events still refresh. |
 | F2: live authority unavailable | Retained. The existing selected live re-attestation contract is direction, not an implemented positive path. The precise missing fact is launch-bound evidence that each receipt's authenticated execution was authorized and outside low-trust/review-contained promotion. Current run identity/configuration cannot establish that fact. No replacement attestation mechanism or repeated broad design decision is introduced. |
-| F3: per-base bootstrap and lockfile promotion | Retained. All three bases lack the producer and use inherited review authentication. Protected installation and run/base/hash-bound artifact promotion remain with CTO under the existing pending policy interaction. |
+| F3: per-base bootstrap and lockfile promotion | Retained. All three bases lack the producer and use inherited review authentication. The CEO permitted bounded preparation on 2026-12-14; the correction below requires independent acceptance and does not retract this FAIL. |
 
 The original-author reconciliation at that measured H verified the immutable
 scanner/dependency corrections and negative authority rejection coverage. It
@@ -111,48 +111,103 @@ dispatch is needed or supported. After protected installation, approved base
 pushes and normal PR events maintain freshness; this source change does not
 install itself or supply a missing live status.
 
-## Exact unsupported predicates and smallest decisions
+## CEO decision and prepared policy correction
 
-1. **Current authority.** CTO's supported-route probe received HTTP 404
-   `API route not found` for `/api/issues/9d1f3008-5330-4dd9-a60d-bcb002347bc2/source-history`.
-   `/activity` returns an array. This patch does not call the unsupported route.
-   Fresh original-comment/run reads succeed: comment
-   `e4bf0dc3-adc5-4837-8685-37e81ce2e402` binds author/company/issue to run
-   `ac372398-9f4c-4da4-a599-05d892ea1c45`; run agent and company match. Neither
-   comment `sourceProvenance` nor run `trustSnapshot` is present.
-   `evaluateRecordAuthority` requires `historyComplete === true`;
-   `authenticateRecord` requires write-time provenance and the matching trust
-   snapshot. Current APIs cannot prove those predicates. The guard blocks
-   before eligibility. The [selected CI-only evidence contract](/LIV/issues/LIV-11629#document-ci-only-evidence-contract)
-   already describes a single-release live path; do not request that broad
-   choice again. Its required launch-bound authorization/trust fact is still
-   unavailable from these current reads, and its positive path is not
-   implemented here. CTO must resolve that concrete evidence constraint within
-   the current scope. The existing policy interaction remains pending; no
-   duplicate decision request is created. Do not manufacture fields or build a
-   new provenance/runtime service.
-2. **Bootstrap.** Old bases cannot run a freshness producer that is not installed.
-   The old missing-App-key exception only covers PR #7/master at the recorded
-   base, and does not waive freshness. Fresh source reads are not a protected
-   promotion path. Smallest decision: CTO must define a separately gated initial
-   installation for the freshness producer and trusted review files on each of
-   the three exact base refs. No raw merge or direct base write is performed.
-   #5/#6 cannot borrow #7's exception. A changed base invalidates old evidence.
-3. **Lockfile promotion.** The supported ordinary policy rejects a PR diff
-   containing manually committed `pnpm-lock.yaml`: `Do not commit pnpm-lock.yaml
-   in pull requests. CI owns lockfile updates.` Current refresh's force push and
-   auto-merge violate the protected operator path; neither was dispatched.
-   Generation is now artifact-only. Smallest policy adjustment: permit an
-   independently reviewed, CI-generated lockfile-only candidate bound to a
-   workflow run, immutable generation base and artifact hash, then route it
-   through the same QA/operator/wait/expected-head command. Branch names alone
-   must never grant that exception. This candidate does not implement or claim
-   that unresolved promotion predicate. #5's owner must remove its manual delta
-   and use the policy regeneration artifact, preserving their other changes.
+The existing interaction `0eeb9898-6e75-4153-a9e3-16965abe326e` was answered
+by CEO at 2026-12-14T18:03:05.525Z. It **retains F2** and permits preparation
+of protected first-install and artifact-only promotion policy. It does not
+clear a release, waive negative history, or establish execution authority.
 
-These are specific policy/authority constraints, not a routine board approval
-request. Independent review may reject the proposal. No release is authorized
-by the implementation author.
+The later original-author verdict on
+[LIV-12122](/LIV/issues/LIV-12122#comment-23536d16-303c-49c7-8456-32ebd8c234ca)
+confirms F1 repaired only at H `ebe324936d4f1dbc2986118e68cfa512d3eb5052`,
+B `916c13501f80c7d1d659b89e4a06dc47366aa80f`. Its F2/F3 FAIL is now the
+thirteenth retained record. All eleven original composite FAILs and both later
+composite FAILs remain effective; this author retracts none of them.
+
+### Execution authority remains unavailable
+
+The unsupported `/source-history` route returned HTTP 404. Supported current
+issue/comment/activity/interaction/run reads do not provide historical
+completeness, write-time `sourceProvenance`, or matching launch `trustSnapshot`.
+`verify` still rejects `historyComplete !== true` before evaluating release
+eligibility. No authority predicate is relaxed in this correction. CTO owns
+identifying an admissible existing source of launch/runtime corroboration;
+comment/run identity alone does not suffice. No new service, launcher, runtime,
+or held native execution is authorized. Lack of evidence here does not prove
+that no admissible existing source exists.
+
+### First installation, separately pinned to each base
+
+`fork-first-install.mjs` recognizes only these original installation states:
+
+| Base ref | Required B | Inherited review SHA-256 |
+|---|---|---|
+| master | 916c13501f80c7d1d659b89e4a06dc47366aa80f | 1b600922fd0a4a7799503791266f4eb3a08a8fb096e9548168e42a99096ccaee |
+| review/validated-run-writes-base | 94f4c8a5b56eb848d986bd952119dfc3b19d4caf | a8539be6abee4c493d8a14075a1e1b573ff3650f5f9f40a21f7786f5798119aa |
+| review/progress-controls-base | 94f4c8a5b56eb848d986bd952119dfc3b19d4caf | a8539be6abee4c493d8a14075a1e1b573ff3650f5f9f40a21f7786f5798119aa |
+
+A bootstrap QA contract includes `firstInstall` with version 1, exact `baseRef`,
+`base`, `head`, `changesSha256`, and `workflowBlobs`. The latter maps the four
+workflow paths (PR, trusted review, freshness, refresh-lockfile) to Git blob IDs.
+`changesSha256` hashes canonical JSON of the complete sorted B-to-H inventory:
+each entry has `path`, `before`, `after`; each present tree entry has `path`,
+`mode`, `type`, `sha`. `changedEntries` and `canonical` define the encoding.
+Truncated, malformed or duplicate immutable trees fail closed.
+
+The collector proves freshness workflow AND producer absence at B, matches the
+inherited review hash, rejects deleted/nonregular/out-of-scope changes, and
+compares all changed bytes against the independently reviewed operator checkout.
+All scanner/producer modules and all four workflows must be present and match
+that checkout. The only package change permitted is the two existing protected
+command mappings; runtime package changes reject. No downloaded candidate code
+is executed. A changed H/B, ref, inventory, workflow blob, or source checkout
+requires a new reviewed contract.
+
+Only proven pre-install freshness **absence** and the sole inherited missing-key
+review failure are excepted. An existing freshness status must succeed normally.
+Other failed/pending statuses, ordinary missing/skipped/pending/failed jobs,
+scanner failures, holds, required team reviews, author FAILs and F2 still block.
+The fresh applicable-base comparison and final PR/ref rechecks remain mandatory.
+The old PR-number-only bootstrap shortcut is removed from active verification.
+PR #5/#6's held combined heads cannot qualify as CI-only installation candidates.
+
+`releaseManifestDigest(contract)` binds the retained history digest plus the
+entire `firstInstall` and `lockfilePromotion` values (null when inapplicable).
+Every canonical QA/security/retraction/clearance record must name that digest.
+Changing installation or promotion evidence invalidates the prior records.
+Legacy prose examples are historical diagnostics, not an operational path.
+
+### CI-owned lockfile promotion
+
+The refresh workflow remains read-only and artifact-only on the three approved
+base refs. It generates with `pnpm install --lockfile-only --ignore-scripts
+--no-frozen-lockfile`, verifies output scope, and emits exactly `pnpm-lock.yaml`
+and canonical `generation.json`. The receipt binds repository, base ref/SHA,
+run ID/attempt, SHA-256 of the full immutable input tree and lockfile SHA-256.
+There is no push, branch-name privilege, automatic PR merge, or manual edit.
+
+Both ordinary PR policy and trusted review call the same verifier. Ordinary
+policy loads it from the immutable base; privileged review also executes only
+base code. The verifier requires a lockfile-only tree diff, installed generator
+workflow/module hashes, the latest applicable-base successful repository run,
+one exact run/attempt artifact, matching archive SHA-256, exactly two archive
+entries, and byte-for-byte equality with the candidate lockfile. It streams
+fixed filenames without extracting or executing the artifact. API errors,
+incomplete pages, missing/expired artifacts, symlinks, metadata changes,
+base movement and PR retargeting fail closed. The release command repeats
+verification and compares the receipt to `contract.lockfilePromotion`.
+Artifact APIs require Actions read permission; see the
+[GitHub artifact API contract](https://docs.github.com/en/rest/actions/artifacts).
+
+After protected installation on an applicable base, its existing push trigger
+can generate the artifact (or the supported refresh dispatch may be used on
+that approved base). The owner copies its verified lockfile bytes into a
+separate lockfile-only candidate. PR #5's owner must remove its manual delta
+and retain manifest changes through the ordinary policy's `pr-lockfile`
+regeneration flow. A lockfile-only promotion cannot contain held runtime work.
+The distinct CTO operator uses the existing protected command after all gates;
+this implementation performs no generation, promotion, merge or activation.
 
 ## Protected activation, handoff and rollback
 

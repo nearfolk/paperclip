@@ -1,3 +1,4 @@
+import { INSTALL_BASES, assertInstallContract, evaluateInstallation } from './fork-first-install.mjs';
 import { createHash } from 'node:crypto';
 import { evaluateQaTicket, evaluateRequiredVerdict, hasHoldForHead, validHoldClearance, isFail, isFailRetraction, parseFailRetractionReceipt } from './fork-ticket-authority.mjs';
 
@@ -6,7 +7,7 @@ export const APPLICABLE_BASES = ['master', 'review/validated-run-writes-base', '
 export const BOOTSTRAP_BASE = '916c13501f80c7d1d659b89e4a06dc47366aa80f';
 export const ORIGINAL_FAILED_HEAD = 'ee560a3b4959b762f2294dd4c679b907760b8879';
 export const OLD_REVIEW_DIGEST = '1b600922fd0a4a7799503791266f4eb3a08a8fb096e9548168e42a99096ccaee';
-export const PR_WORKFLOW_DIGEST = 'd5af5de72fab26743c7225fec0e2a3a6430315269a792e8df658a7125647a122';
+export const PR_WORKFLOW_DIGEST = 'eb85c5f3c29cf8da6fcbe009e7039d4cd3c7bb2846e0302fa78b849d6bc0110c';
 export const REQUIRED_JOBS = [
   'policy', 'Typecheck + Release Registry',
   ...[1, 2, 3].map(n => `General tests (server (${n}/3))`),
@@ -19,7 +20,7 @@ export const GATE_MAPPING = JSON.stringify({
   digest: PR_WORKFLOW_DIGEST, jobs: REQUIRED_JOBS,
   freshness: 'branch-freshness success bound to applicable base SHA -> immutable compare behind_by=0 -> base and PR recheck',
   review: 'exact-head QA + security + authority + original FAIL retraction + distinct CTO handoff + five minutes',
-  bootstrap: { pr: 7, base: BOOTSTRAP_BASE, oldReviewDigest: OLD_REVIEW_DIGEST, failure: 'COMMITPERCLIP_KEY absent only' },
+  bootstrap: { bases: INSTALL_BASES, failure: 'verified pre-install freshness absence and inherited COMMITPERCLIP_KEY absence only; exact inventory/workflow blobs required' },
 });
 export const digest = text => createHash('sha256').update(text).digest('hex');
 export const MAPPING_DIGEST = digest(GATE_MAPPING);
@@ -36,7 +37,8 @@ export function parseContract(issue, head, prNumber) {
   if (!APPLICABLE_BASES.includes(c.baseRef)) fail('Explicit applicable review base required');
   if (!c.reviewerId || !c.operatorId || c.reviewerId === c.operatorId || !c.implementationTicket || !Array.isArray(c.requiredVerdicts) || !Array.isArray(c.failureHistoryTickets)) fail('Incomplete fork release contract');
   if (c.bootstrap !== false && c.bootstrap !== true) fail('Explicit bootstrap mode required');
-  if (c.bootstrap && (c.pr !== 7 || c.failureHistoryTickets.length === 0)) fail('Bootstrap requires PR #7 and original verdict history');
+  if (c.bootstrap) { assertInstallContract(c); if (!c.failureHistoryTickets.length) fail('Bootstrap requires original verdict history'); }
+  else if (c.firstInstall != null) fail('Unexpected first-install exception');
   return c;
 }
 
@@ -97,10 +99,16 @@ export function evaluateForkTickets({ snapshot, identity, actors, contract, hist
   return { ...qa, eligibleAt: new Date(eligibleAt).toISOString() };
 }
 
-export function evaluateForkGithub({ pr, base, statuses, compare, workflow, run, jobs, reviewRun, reviewJobs, reviewLog, oldReview, checks, reviews, contract }) {
+export function evaluateForkGithub({ pr, base, statuses, compare, workflow, run, jobs, reviewRun, reviewJobs, reviewLog, oldReview, checks, reviews, contract, installation }) {
   if (pr.state !== 'OPEN' || pr.isDraft || pr.headRefOid !== contract.head || !APPLICABLE_BASES.includes(contract.baseRef) || pr.baseRefName !== contract.baseRef || pr.baseRefOid !== base || !SHA.test(base ?? '')) fail('PR head/base/state changed');
   if (compare.base_commit?.sha !== base || compare.behind_by !== 0 || !['ahead', 'identical'].includes(compare.status)) fail('Fresh applicable-base comparison failed or is incomplete');
-  evaluateFreshnessStatus(statuses, contract.head, base);
+  if (contract.bootstrap) {
+    evaluateInstallation(contract, installation);
+    if (!Array.isArray(statuses)) fail('Commit status inventory unavailable');
+    // Absence is the only freshness exception; an existing status must pass normally.
+    if (statuses.some(s => s.context === 'branch-freshness')) evaluateFreshnessStatus(statuses, contract.head, base);
+    else if (statuses.some(s => !Number.isSafeInteger(s.id) || !s.context || s.state !== 'success')) fail('Other commit status failed, pending or malformed');
+  } else evaluateFreshnessStatus(statuses, contract.head, base);
   if (digest(workflow) !== PR_WORKFLOW_DIGEST) fail('PR workflow differs from the independently reviewed fork gate mapping');
   if (run.path !== '.github/workflows/pr.yml' || run.event !== 'pull_request' || run.head_sha !== contract.head || run.status !== 'completed' || run.conclusion !== 'success') fail('Exact-head ordinary CI run has not passed');
   if (!Array.isArray(jobs) || jobs.length !== REQUIRED_JOBS.length || new Set(jobs.map(j => j.name)).size !== jobs.length) fail('Ordinary CI job inventory incomplete or unexpected');
@@ -111,7 +119,7 @@ export function evaluateForkGithub({ pr, base, statuses, compare, workflow, run,
   if (reviewRun.path !== '.github/workflows/commitperclip-review.yml' || reviewRun.event !== 'pull_request_target' || reviewRun.head_sha !== contract.head || reviewRun.status !== 'completed') fail('Review run provenance mismatch or pending');
   if (!Array.isArray(reviewJobs) || reviewJobs.length !== 1 || reviewJobs[0].name !== 'review' || reviewJobs[0].run_id !== reviewRun.id || reviewJobs[0].head_sha !== contract.head) fail('Review job inventory mismatch');
   if (contract.bootstrap) {
-    if (contract.pr !== 7 || base !== BOOTSTRAP_BASE || digest(oldReview) !== OLD_REVIEW_DIGEST || reviewRun.conclusion !== 'failure') fail('Bootstrap exception is out of scope');
+    if (base !== INSTALL_BASES[contract.baseRef]?.base || digest(oldReview) !== INSTALL_BASES[contract.baseRef]?.reviewDigest || reviewRun.conclusion !== 'failure') fail('Bootstrap exception is out of scope');
     const failed = reviewJobs[0].steps.filter(s => s.conclusion === 'failure');
     if (reviewJobs[0].conclusion !== 'failure' || failed.length !== 1 || failed[0].name !== 'Generate commitperclip token' || !reviewLog.includes('ERROR: COMMITPERCLIP_KEY env var not set.')) fail('Review failure is not the bounded missing-key bootstrap');
     for (const name of ['Checkout base branch (never PR code)', 'Dependency Review', 'Set up Node']) {
@@ -130,8 +138,8 @@ export function evaluateForkGithub({ pr, base, statuses, compare, workflow, run,
   // additional failed checks block; only the explicit old-base failure is exempt.
   for (const c of checks) {
     if (c.head_sha !== contract.head || c.status !== 'completed') fail('Check is stale or pending');
-    if (c.name === 'security-review' && c.conclusion === 'neutral') continue;
-    if (c.name === 'review' && contract.bootstrap && c.details_url?.includes(`/runs/${reviewRun.id}/`)) continue;
+    if (c.name === 'security-review' && c.conclusion === 'neutral' && c.app?.slug === 'github-actions') continue;
+    if (c.name === 'review' && contract.bootstrap && c.app?.slug === 'github-actions' && c.details_url?.startsWith(`https://github.com/${REPOSITORY}/actions/runs/${reviewRun.id}/`)) continue;
     if (c.name === 'Storybook visual regression' && c.conclusion === 'skipped' && !pr.labels.some(l => l.name === 'storybook-visual')) continue;
     if (c.conclusion !== 'success') fail(`Additional check is not successful: ${c.name}`);
   }

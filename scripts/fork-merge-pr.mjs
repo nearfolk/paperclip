@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { readTree, changedEntries } from '../.github/scripts/immutable-ci-evidence.mjs';
+import { collectInstallation } from './fork-first-install.mjs';
+import { verifyLockfilePromotion } from '../.github/scripts/lockfile-promotion.mjs';
 import { assertRequiredFailureHistory } from "./fork-required-history.mjs";
 import { collectSourceTicket } from "./fork-source-adapter.mjs";
 import { evaluateRecordAuthority, snapshotSources } from "./fork-release-authority.mjs";
@@ -51,7 +54,7 @@ function latestRun(path, head) {
   if (!runs.length) throw new Error(`No exact-head run: ${path}`);
   return api(`actions/runs/${runs[0].id}`);
 }
-function github(contract) {
+async function github(contract) {
   const pr = gh(['pr', 'view', String(contract.pr), '--repo', REPOSITORY, '--json', 'state,isDraft,headRefOid,baseRefOid,baseRefName,labels']);
   const base = api(`git/ref/heads/${contract.baseRef}`).object.sha;
   const run = latestRun('pr.yml', contract.head);
@@ -65,6 +68,7 @@ function github(contract) {
     reviewRun, reviewJobs: paged(`actions/runs/${reviewRun.id}/attempts/${reviewRun.run_attempt}/jobs?per_page=100`, 'jobs'),
     reviewLog: contract.bootstrap ? command('gh', ['run', 'view', String(reviewRun.id), '--repo', REPOSITORY, '--log-failed']) : '',
     oldReview: contract.bootstrap ? content('.github/workflows/commitperclip-review.yml', base) : '',
+    installation: contract.bootstrap ? await collectInstallation(api, contract) : null,
     checks, reviews: paged(`pulls/${contract.pr}/reviews?per_page=100`), contract,
   };
 }
@@ -111,7 +115,15 @@ export async function verify(args, cfg = config()) {
       !== canonical([run.agentId, run.companyId, run.trustSnapshot, run.contextSnapshot?.issueId ?? run.contextSnapshot?.taskId]))
       throw new Error('Run authority metadata changed');
   }
-  const state = github(contract);
+  const state = await github(contract);
+  // A lockfile-only release uses the same authenticated QA, timing and operator path.
+  // The manifest binds the exact independently reviewed generator/artifact receipt.
+  const changed = changedEntries(await readTree(api, contract.base), await readTree(api, contract.head));
+  if (changed.some(f => f.path === 'pnpm-lock.yaml') || contract.lockfilePromotion != null) {
+    const receipt = await verifyLockfilePromotion({ repo: REPOSITORY, number: contract.pr, head: contract.head, base: contract.base,
+      fetchFromGitHub: path => gh(['api', path.slice(1)]) });
+    if (!contract.lockfilePromotion || canonical(receipt) !== canonical(contract.lockfilePromotion)) throw new Error('Lockfile release receipt mismatch');
+  }
   if (state.base !== contract.base || state.pr.baseRefOid !== contract.base) throw new Error('Receipt base is not the fresh applicable base');
   const evaluation = evaluateForkGithub(state);
   return { qa, contract, state, evaluation };

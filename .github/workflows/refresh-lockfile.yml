@@ -32,17 +32,15 @@ jobs:
         run: |
           git diff --exit-code -- . ':!pnpm-lock.yaml'
           test -z "$(git ls-files --others --exclude-standard)"
-          sha256sum pnpm-lock.yaml > lockfile.sha256
-          printf '%s\n' "$GITHUB_SHA" > generation-base.txt
+          node .github/scripts/lockfile-generation-receipt.mjs
       - name: Retain generation artifact for protected review
         uses: actions/upload-artifact@v7
         with:
           name: lockfile-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             pnpm-lock.yaml
-            lockfile.sha256
-            generation-base.txt
+            generation.json
           if-no-files-found: error
           retention-days: 14
       # Promotion requires independent QA and the distinct protected operator.
-      # Current PR policy rejects manual lockfile commits. See CI-ONLY-CORRECTION.md.
+      # Promotion verifies this run, immutable inputs and artifact bytes; it never merges here.

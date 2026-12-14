@@ -1,3 +1,4 @@
+import { INSTALL_WORKFLOWS, INSTALL_BASES } from './fork-first-install.mjs';
 import { isHold, hasHoldForHead } from './fork-ticket-authority.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { evaluateForkGithub, evaluateForkTickets, parseContract, digest, MAPPING_DIGEST, PR_WORKFLOW_DIGEST, BOOTSTRAP_BASE, ORIGINAL_FAILED_HEAD, REQUIRED_JOBS, REPOSITORY } from './fork-gate-policy.mjs';
 const head = 'a'.repeat(40), reviewer = 'qa', operator = 'cto';
 const at = '2026-11-24T12:00:00.000Z';
-const contract = () => ({ version: 1, repository: REPOSITORY, pr: 7, head, baseRef: 'master', mappingDigest: MAPPING_DIGEST, reviewerId: reviewer, operatorId: operator, implementationTicket: 'implementation', requiredVerdicts: [], failureHistoryTickets: ['original'], bootstrap: true });
+const contract = () => ({ version: 1, repository: REPOSITORY, pr: 7, head, baseRef: 'master', mappingDigest: MAPPING_DIGEST, reviewerId: reviewer, operatorId: operator, implementationTicket: 'implementation', requiredVerdicts: [], failureHistoryTickets: ['original'], bootstrap: true, base: BOOTSTRAP_BASE, firstInstall: { version: 1, baseRef: 'master', base: BOOTSTRAP_BASE, head, changesSha256: 'f'.repeat(64), workflowBlobs: Object.fromEntries(INSTALL_WORKFLOWS.map(p => [p, 'a'.repeat(40)])) } });
 const comment = (id, body, createdAt = at, authorAgentId = reviewer) => ({ id, body, createdAt, authorAgentId });
 function tickets() {
   const c = contract();
@@ -24,6 +25,7 @@ function github() {
   const c = contract();
   const reviewRun = { id: 2, path: '.github/workflows/commitperclip-review.yml', event: 'pull_request_target', head_sha: head, status: 'completed', conclusion: 'failure' };
   return {
+    installation: { manifest: structuredClone(c.firstInstall), freshnessAbsent: true, oldReviewDigest: INSTALL_BASES.master.reviewDigest },
     contract: c, pr: { state: 'OPEN', isDraft: false, headRefOid: head, baseRefName: 'master', baseRefOid: BOOTSTRAP_BASE, labels: [] }, base: BOOTSTRAP_BASE, statuses: [{ id: 1, context: 'branch-freshness', state: 'success', url: `https://api.github.com/repos/nearfolk/paperclip/statuses/${head}`, description: `base:${BOOTSTRAP_BASE}`, creator: { login: 'github-actions[bot]' }, target_url: 'https://github.com/nearfolk/paperclip/actions/runs/3' }],
     compare: { base_commit: { sha: BOOTSTRAP_BASE }, behind_by: 0, status: 'ahead' }, workflow: readFileSync(new URL('../.github/workflows/pr.yml', import.meta.url), 'utf8'),
     run: { id: 1, path: '.github/workflows/pr.yml', event: 'pull_request', head_sha: head, status: 'completed', conclusion: 'success' },
@@ -52,7 +54,7 @@ for (const [name, mutate] of [
   ['missing shard', x => x.jobs.pop()], ['aggregate only', x => x.jobs = x.jobs.filter(j => j.name === 'verify')],
   ['skipped shard', x => x.jobs[3].conclusion = 'skipped'], ['failed shard', x => x.jobs[3].conclusion = 'failure'],
   ['duplicate shard', x => x.jobs[3] = x.jobs[2]], ['wrong job run', x => x.jobs[2].run_id = 99],
-  ['bootstrap wrong PR', x => x.contract.pr = 8], ['wrong old workflow', x => x.oldReview += '\n'],
+  ['bootstrap wrong base ref', x => x.contract.baseRef = 'unknown'], ['wrong old workflow', x => x.oldReview += '\n'],
   ['unrelated review failure', x => x.reviewJobs[0].steps[3].name = 'Dependency Review'],
   ['bootstrap missing failure log', x => x.reviewLog = 'failed'],
   ['review pending', x => x.reviewRun.status = 'in_progress'],
@@ -681,8 +683,8 @@ for (const report of historicalReports) {
 }
 
 for (const [name, mutate] of [
-  ['empty', x => x.statuses = []],
-  ['missing', x => x.statuses[0].context = 'unrelated'],
+  ['empty ordinary status', x => { x.contract.bootstrap = false; x.statuses = []; }],
+  ['missing ordinary status', x => { x.contract.bootstrap = false; x.statuses[0].context = 'unrelated'; }],
   ['old base', x => x.statuses[0].description = `base:${head}`],
   ['wrong head', x => x.statuses[0].url += 'bad'],
   ['wrong producer', x => x.statuses[0].creator.login = 'nearfolk'],
@@ -701,3 +703,18 @@ for (const baseRef of ['review/validated-run-writes-base', 'review/progress-cont
     x.pr.baseRefName = 'master'; assert.throws(() => evaluateForkGithub(x));
   });
 }
+
+test('proven first install permits only absent freshness with ordinary CI intact', () => {
+  const x=github(); x.statuses=[]; assert.doesNotThrow(()=>evaluateForkGithub(x));
+  x.installation=null; assert.throws(()=>evaluateForkGithub(x));
+});
+for (const baseRef of Object.keys(INSTALL_BASES)) test(`bootstrap mapping separately binds ${baseRef}`,()=>{
+  const x=github();x.contract.pr=42;
+  x.contract.baseRef=x.pr.baseRefName=baseRef;x.contract.base=x.pr.baseRefOid=x.base=INSTALL_BASES[baseRef].base;
+  Object.assign(x.contract.firstInstall,{baseRef,base:x.base});
+  x.installation={manifest:structuredClone(x.contract.firstInstall),freshnessAbsent:true,oldReviewDigest:INSTALL_BASES[baseRef].reviewDigest};
+  x.oldReview=execFileSync('git',['show',`${x.base}:.github/workflows/commitperclip-review.yml`],{encoding:'utf8'});
+  x.compare.base_commit.sha=x.base;x.statuses=[];
+  assert.doesNotThrow(()=>evaluateForkGithub(x));
+  x.jobs[0].conclusion='failure';assert.throws(()=>evaluateForkGithub(x));
+});

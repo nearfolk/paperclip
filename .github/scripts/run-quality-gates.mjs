@@ -15,6 +15,7 @@ import { checkLinkedIssue } from './check-pr-linked-issue.mjs';
 import { checkDedupSearch } from './check-pr-dedup-search.mjs';
 import { checkTestCoverage } from './check-pr-test-coverage.mjs';
 import { checkLockfile } from './check-pr-lockfile.mjs';
+import { verifyLockfilePromotion } from './lockfile-promotion.mjs';
 import { checkDependencies } from './check-pr-dependencies.mjs';
 
 const COMMENT_SIGNATURE = '— commitperclip';
@@ -114,7 +115,12 @@ export async function runQualityGates(env = process.env, fetchFromGitHub = ghFet
       Promise.resolve(checkLinkedIssue(prBody, prTitle)),
       Promise.resolve(checkDedupSearch(prBody, prTitle)),
       Promise.resolve(checkTestCoverage(files, prTitle)),
-      Promise.resolve(checkLockfile(files, author, branch)),
+      (async () => {
+        const result = checkLockfile(files, author, branch);
+        if (result.passed) return result;
+        await verifyLockfilePromotion({ token: GH_TOKEN, repo: GH_REPO, number: PR_NUMBER, head: PR_HEAD_SHA, base: PR_BASE_SHA, fetchFromGitHub });
+        return { passed: true, failures: [] };
+      })(),
       checkDependencies(files, GH_TOKEN, GH_REPO, prNumber, PR_BASE_SHA, fetchFromGitHub, PR_HEAD_SHA),
     ]);
 

@@ -1,6 +1,6 @@
 # Current CI-only correction
 
-Read [CI-ONLY-CORRECTION.md](CI-ONLY-CORRECTION.md) before using the historical procedure below. All eleven FAIL verdicts remain unretracted. Current API collection does not certify historical completeness, and protected activation remains blocked. No older bootstrap or promotion instructions authorize a bypass.
+Read [CI-ONLY-CORRECTION.md](CI-ONLY-CORRECTION.md) before using the historical procedure below. All thirteen composite FAIL verdicts remain unretracted. The current per-base installation and artifact promotion contract supersedes the PR #7-only examples below; canonical receipts bind `releaseManifestDigest(contract)`, including the installation/promotion evidence. Current API collection does not certify historical completeness, and protected activation remains blocked. No older bootstrap or promotion instructions authorize a bypass.
 
 # Protected activation in the company fork
 
