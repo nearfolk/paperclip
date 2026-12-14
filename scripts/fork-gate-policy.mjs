@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { evaluateQaTicket, evaluateRequiredVerdict, hasHoldForHead, validHoldClearance, isFail, isFailRetraction, parseFailRetractionReceipt } from './fork-ticket-authority.mjs';
 
 export const REPOSITORY = 'nearfolk/paperclip';
+export const APPLICABLE_BASES = ['master', 'review/validated-run-writes-base', 'review/progress-controls-base'];
 export const BOOTSTRAP_BASE = '916c13501f80c7d1d659b89e4a06dc47366aa80f';
 export const ORIGINAL_FAILED_HEAD = 'ee560a3b4959b762f2294dd4c679b907760b8879';
 export const OLD_REVIEW_DIGEST = '1b600922fd0a4a7799503791266f4eb3a08a8fb096e9548168e42a99096ccaee';
-export const PR_WORKFLOW_DIGEST = '9c554157ae4dce6f64428970604d1de1835f7664d1bf15b62830d1ca35aabfe9';
+export const PR_WORKFLOW_DIGEST = 'd5af5de72fab26743c7225fec0e2a3a6430315269a792e8df658a7125647a122';
 export const REQUIRED_JOBS = [
   'policy', 'Typecheck + Release Registry',
   ...[1, 2, 3].map(n => `General tests (server (${n}/3))`),
@@ -14,9 +15,9 @@ export const REQUIRED_JOBS = [
   'Canary Dry Run', 'e2e shard (1/2)', 'e2e shard (2/2)', 'e2e',
 ];
 export const GATE_MAPPING = JSON.stringify({
-  repository: REPOSITORY, base: 'master', workflow: '.github/workflows/pr.yml',
+  repository: REPOSITORY, bases: APPLICABLE_BASES, workflow: '.github/workflows/pr.yml',
   digest: PR_WORKFLOW_DIGEST, jobs: REQUIRED_JOBS,
-  freshness: 'fresh master SHA -> immutable compare behind_by=0 -> master recheck',
+  freshness: 'branch-freshness success bound to applicable base SHA -> immutable compare behind_by=0 -> base and PR recheck',
   review: 'exact-head QA + security + authority + original FAIL retraction + distinct CTO handoff + five minutes',
   bootstrap: { pr: 7, base: BOOTSTRAP_BASE, oldReviewDigest: OLD_REVIEW_DIGEST, failure: 'COMMITPERCLIP_KEY absent only' },
 });
@@ -32,6 +33,7 @@ export function parseContract(issue, head, prNumber) {
   if (blocks.length !== 1) fail('Exactly one fork-release-contract is required on the QA gate');
   const c = JSON.parse(blocks[0][1]);
   if (c.version !== 1 || c.repository !== REPOSITORY || c.pr !== Number(prNumber) || c.head !== head || !SHA.test(head) || c.mappingDigest !== MAPPING_DIGEST) fail('Fork release contract scope or mapping mismatch');
+  if (!APPLICABLE_BASES.includes(c.baseRef)) fail('Explicit applicable review base required');
   if (!c.reviewerId || !c.operatorId || c.reviewerId === c.operatorId || !c.implementationTicket || !Array.isArray(c.requiredVerdicts) || !Array.isArray(c.failureHistoryTickets)) fail('Incomplete fork release contract');
   if (c.bootstrap !== false && c.bootstrap !== true) fail('Explicit bootstrap mode required');
   if (c.bootstrap && (c.pr !== 7 || c.failureHistoryTickets.length === 0)) fail('Bootstrap requires PR #7 and original verdict history');
@@ -95,9 +97,10 @@ export function evaluateForkTickets({ snapshot, identity, actors, contract, hist
   return { ...qa, eligibleAt: new Date(eligibleAt).toISOString() };
 }
 
-export function evaluateForkGithub({ pr, master, compare, workflow, run, jobs, reviewRun, reviewJobs, reviewLog, oldReview, checks, reviews, contract }) {
-  if (pr.state !== 'OPEN' || pr.isDraft || pr.headRefOid !== contract.head || pr.baseRefName !== 'master' || pr.baseRefOid !== master || !SHA.test(master ?? '')) fail('PR head/base/state changed');
-  if (compare.base_commit?.sha !== master || compare.behind_by !== 0 || !['ahead', 'identical'].includes(compare.status)) fail('Fresh master comparison failed or is incomplete');
+export function evaluateForkGithub({ pr, base, statuses, compare, workflow, run, jobs, reviewRun, reviewJobs, reviewLog, oldReview, checks, reviews, contract }) {
+  if (pr.state !== 'OPEN' || pr.isDraft || pr.headRefOid !== contract.head || !APPLICABLE_BASES.includes(contract.baseRef) || pr.baseRefName !== contract.baseRef || pr.baseRefOid !== base || !SHA.test(base ?? '')) fail('PR head/base/state changed');
+  if (compare.base_commit?.sha !== base || compare.behind_by !== 0 || !['ahead', 'identical'].includes(compare.status)) fail('Fresh applicable-base comparison failed or is incomplete');
+  evaluateFreshnessStatus(statuses, contract.head, base);
   if (digest(workflow) !== PR_WORKFLOW_DIGEST) fail('PR workflow differs from the independently reviewed fork gate mapping');
   if (run.path !== '.github/workflows/pr.yml' || run.event !== 'pull_request' || run.head_sha !== contract.head || run.status !== 'completed' || run.conclusion !== 'success') fail('Exact-head ordinary CI run has not passed');
   if (!Array.isArray(jobs) || jobs.length !== REQUIRED_JOBS.length || new Set(jobs.map(j => j.name)).size !== jobs.length) fail('Ordinary CI job inventory incomplete or unexpected');
@@ -108,7 +111,7 @@ export function evaluateForkGithub({ pr, master, compare, workflow, run, jobs, r
   if (reviewRun.path !== '.github/workflows/commitperclip-review.yml' || reviewRun.event !== 'pull_request_target' || reviewRun.head_sha !== contract.head || reviewRun.status !== 'completed') fail('Review run provenance mismatch or pending');
   if (!Array.isArray(reviewJobs) || reviewJobs.length !== 1 || reviewJobs[0].name !== 'review' || reviewJobs[0].run_id !== reviewRun.id || reviewJobs[0].head_sha !== contract.head) fail('Review job inventory mismatch');
   if (contract.bootstrap) {
-    if (contract.pr !== 7 || master !== BOOTSTRAP_BASE || digest(oldReview) !== OLD_REVIEW_DIGEST || reviewRun.conclusion !== 'failure') fail('Bootstrap exception is out of scope');
+    if (contract.pr !== 7 || base !== BOOTSTRAP_BASE || digest(oldReview) !== OLD_REVIEW_DIGEST || reviewRun.conclusion !== 'failure') fail('Bootstrap exception is out of scope');
     const failed = reviewJobs[0].steps.filter(s => s.conclusion === 'failure');
     if (reviewJobs[0].conclusion !== 'failure' || failed.length !== 1 || failed[0].name !== 'Generate commitperclip token' || !reviewLog.includes('ERROR: COMMITPERCLIP_KEY env var not set.')) fail('Review failure is not the bounded missing-key bootstrap');
     for (const name of ['Checkout base branch (never PR code)', 'Dependency Review', 'Set up Node']) {
@@ -132,5 +135,20 @@ export function evaluateForkGithub({ pr, master, compare, workflow, run, jobs, r
     if (c.name === 'Storybook visual regression' && c.conclusion === 'skipped' && !pr.labels.some(l => l.name === 'storybook-visual')) continue;
     if (c.conclusion !== 'success') fail(`Additional check is not successful: ${c.name}`);
   }
-  return { freshness: 'fresh immutable master comparison', bootstrap: contract.bootstrap };
+  return { freshness: 'dedicated status and fresh immutable applicable-base comparison', bootstrap: contract.bootstrap };
+}
+
+export function evaluateFreshnessStatus(statuses, head, base) {
+  if (!Array.isArray(statuses) || !statuses.length) fail('Dedicated branch-freshness status missing');
+  const latest = new Map();
+  for (const status of [...statuses].sort((a, b) => b.id - a.id)) {
+    if (!Number.isSafeInteger(status.id) || !status.context) fail('Malformed commit status');
+    if (!latest.has(status.context)) latest.set(status.context, status);
+  }
+  if ([...latest.values()].some(s => s.state !== 'success')) fail('Commit status failed or pending');
+  const s = latest.get('branch-freshness');
+  if (!s || s.url !== `https://api.github.com/repos/${REPOSITORY}/statuses/${head}` || s.description !== `base:${base}`
+    || s.creator?.login !== 'github-actions[bot]'
+    || !new RegExp(`^https://github\\.com/${REPOSITORY}/actions/runs/[1-9][0-9]*$`).test(s.target_url ?? ''))
+    fail('Dedicated branch-freshness status absent, stale or untrusted');
 }

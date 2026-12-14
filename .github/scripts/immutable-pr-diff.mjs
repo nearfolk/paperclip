@@ -35,10 +35,10 @@ export function collectGitDiff(token, repo, head, base, { source } = {}) {
   };
   const git = (args) => {
     try {
-      return execFileSync('git', ['--no-pager', ...args], {
-        cwd: dir, env, encoding: 'utf8', timeout: 60_000,
+      return new TextDecoder('utf-8', { fatal: true }).decode(execFileSync('git', ['--no-pager', ...args], {
+        cwd: dir, env, encoding: 'buffer', timeout: 60_000,
         maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
     } catch {
       // Git errors can include remote data. Keep public logs content-free.
       throw new Error('Immutable diff collection failed or exceeded its size/time bound');

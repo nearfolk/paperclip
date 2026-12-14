@@ -230,7 +230,7 @@ test('validateSensitivePaths: checks paths against the resolved base ref instead
     'token',
     'paperclipai/paperclip',
     6469,
-    'release/1.2',
+    'b'.repeat(40),
     async (path) => {
       seenPaths.push(path);
       return { ok: true };
@@ -238,7 +238,7 @@ test('validateSensitivePaths: checks paths against the resolved base ref instead
   );
 
   assert.deepEqual(stale, []);
-  assert.ok(seenPaths.every(path => path.includes('ref=release%2F1.2')));
+  assert.ok(seenPaths.every(path => path.includes('ref=' + 'b'.repeat(40))));
   assert.ok(!seenPaths.some(path => path.includes('ref=master')));
 });
 
@@ -248,7 +248,7 @@ test('validateSensitivePaths: returns only 404 paths and rethrows non-404 errors
     'token',
     'paperclipai/paperclip',
     6469,
-    'main',
+    'b'.repeat(40),
     async (path) => {
       if (!seen404) {
         seen404 = true;
@@ -265,7 +265,7 @@ test('validateSensitivePaths: returns only 404 paths and rethrows non-404 errors
       'token',
       'paperclipai/paperclip',
       6469,
-      'main',
+      'b'.repeat(40),
       async () => {
         throw new Error('GitHub API GET /contents/foo → 500: boom');
       },

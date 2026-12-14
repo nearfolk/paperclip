@@ -124,6 +124,16 @@
         "57a2081d-0f43-4842-b9e6-68ce0a1b7e68:F1",
         "57a2081d-0f43-4842-b9e6-68ce0a1b7e68:F2"
       ]
+    },
+    {
+      "issueId": "7ef22f44-f551-4731-8fd4-7fa4b938eb35",
+      "commentId": "e4bf0dc3-adc5-4837-8685-37e81ce2e402",
+      "authorAgentId": "20eba31f-3d03-440b-b2be-5bf89a9b0230",
+      "bodySha256": "4cc8909c4752d4866e69a10bdfa640872d89ca72ecb8f05e0a2070a9fed60d49",
+      "failedHead": "ab37abdb9db0aceac4238ea5afcb8a17d0354c02",
+      "findingIds": [
+        "e4bf0dc3-adc5-4837-8685-37e81ce2e402:activation-authority"
+      ]
     }
   ]
 }

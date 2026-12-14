@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { evaluateForkGithub, evaluateForkTickets, parseContract, digest, MAPPING_DIGEST, PR_WORKFLOW_DIGEST, BOOTSTRAP_BASE, ORIGINAL_FAILED_HEAD, REQUIRED_JOBS, REPOSITORY } from './fork-gate-policy.mjs';
 const head = 'a'.repeat(40), reviewer = 'qa', operator = 'cto';
 const at = '2026-11-24T12:00:00.000Z';
-const contract = () => ({ version: 1, repository: REPOSITORY, pr: 7, head, mappingDigest: MAPPING_DIGEST, reviewerId: reviewer, operatorId: operator, implementationTicket: 'implementation', requiredVerdicts: [], failureHistoryTickets: ['original'], bootstrap: true });
+const contract = () => ({ version: 1, repository: REPOSITORY, pr: 7, head, baseRef: 'master', mappingDigest: MAPPING_DIGEST, reviewerId: reviewer, operatorId: operator, implementationTicket: 'implementation', requiredVerdicts: [], failureHistoryTickets: ['original'], bootstrap: true });
 const comment = (id, body, createdAt = at, authorAgentId = reviewer) => ({ id, body, createdAt, authorAgentId });
 function tickets() {
   const c = contract();
@@ -24,7 +24,7 @@ function github() {
   const c = contract();
   const reviewRun = { id: 2, path: '.github/workflows/commitperclip-review.yml', event: 'pull_request_target', head_sha: head, status: 'completed', conclusion: 'failure' };
   return {
-    contract: c, pr: { state: 'OPEN', isDraft: false, headRefOid: head, baseRefName: 'master', baseRefOid: BOOTSTRAP_BASE, labels: [] }, master: BOOTSTRAP_BASE,
+    contract: c, pr: { state: 'OPEN', isDraft: false, headRefOid: head, baseRefName: 'master', baseRefOid: BOOTSTRAP_BASE, labels: [] }, base: BOOTSTRAP_BASE, statuses: [{ id: 1, context: 'branch-freshness', state: 'success', url: `https://api.github.com/repos/nearfolk/paperclip/statuses/${head}`, description: `base:${BOOTSTRAP_BASE}`, creator: { login: 'github-actions[bot]' }, target_url: 'https://github.com/nearfolk/paperclip/actions/runs/3' }],
     compare: { base_commit: { sha: BOOTSTRAP_BASE }, behind_by: 0, status: 'ahead' }, workflow: readFileSync(new URL('../.github/workflows/pr.yml', import.meta.url), 'utf8'),
     run: { id: 1, path: '.github/workflows/pr.yml', event: 'pull_request', head_sha: head, status: 'completed', conclusion: 'success' },
     jobs: REQUIRED_JOBS.map(name => ({ name, run_id: 1, head_sha: head, status: 'completed', conclusion: 'success' })),
@@ -42,7 +42,7 @@ test('workflow mapping includes the current immutable file and all 17 jobs', () 
 test('bounded old-base bootstrap accepts only complete ordinary CI', () => assert.equal(evaluateForkGithub(github()).bootstrap, true));
 for (const [name, mutate] of [
   ['changed head', x => x.pr.headRefOid = 'b'.repeat(40)],
-  ['changed master', x => x.master = 'c'.repeat(40)],
+  ['changed master', x => x.base = 'c'.repeat(40)],
   ['closed PR', x => x.pr.state = 'MERGED'], ['draft', x => x.pr.isDraft = true],
   ['behind master', x => x.compare.behind_by = 1], ['missing compare', x => x.compare = {}],
   ['wrong comparison base', x => x.compare.base_commit.sha = head],
@@ -677,5 +677,27 @@ for (const report of historicalReports) {
     if (mutation === 'body') c.body += '\nIt remains binding on the CTO.';
     if (mutation === 'description') c.sourceKind = 'issue_description';
     assert.throws(() => evaluateForkTickets(x), /denial|authority/i);
+  });
+}
+
+for (const [name, mutate] of [
+  ['empty', x => x.statuses = []],
+  ['missing', x => x.statuses[0].context = 'unrelated'],
+  ['old base', x => x.statuses[0].description = `base:${head}`],
+  ['wrong head', x => x.statuses[0].url += 'bad'],
+  ['wrong producer', x => x.statuses[0].creator.login = 'nearfolk'],
+  ['wrong run URL', x => x.statuses[0].target_url = 'https://example.invalid'],
+  ...['pending', 'failure', 'error'].map(state => [state, x => x.statuses.push({ ...x.statuses[0], id: 2, state })]),
+]) test(`dedicated freshness rejects ${name}`, () => {
+  const x = github(); mutate(x); assert.throws(() => evaluateForkGithub(x), /status/);
+});
+for (const baseRef of ['review/validated-run-writes-base', 'review/progress-controls-base']) {
+  test(`ordinary review accepts a mapped applicable base: ${baseRef}`, () => {
+    const x = github();
+    x.contract.bootstrap = false; x.contract.baseRef = x.pr.baseRefName = baseRef;
+    x.reviewRun.conclusion = x.reviewJobs[0].conclusion = 'success';
+    x.checks = [{ name: 'security-review', head_sha: head, app: { slug: 'github-actions' }, status: 'completed', conclusion: 'success' }];
+    assert.doesNotThrow(() => evaluateForkGithub(x));
+    x.pr.baseRefName = 'master'; assert.throws(() => evaluateForkGithub(x));
   });
 }

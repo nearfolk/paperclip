@@ -42,11 +42,21 @@ export function adaptSourceHistory(issue, history) {
 export async function collectSourceTicket(reference, read) {
   const path = `/issues/${encodeURIComponent(reference)}`;
   async function readOwn(ref) {
-    const [issue, history, activity, interactions] = await Promise.all([
-      read(ref), read(`${ref}/source-history`), read(`${ref}/activity`), read(`${ref}/interactions`),
+    const [issue, comments, activity, interactions] = await Promise.all([
+      read(ref), read(`${ref}/comments`), read(`${ref}/activity`), read(`${ref}/interactions`),
     ]);
-    if (!Array.isArray(issue.ancestors) || !Array.isArray(activity) || !Array.isArray(interactions)) fail('ticket arrays');
-    return { issue, history, activity, interactions, ...adaptSourceHistory(issue, history) };
+    if (!issue.id || !issue.companyId || !Array.isArray(issue.ancestors)
+      || !Array.isArray(comments) || !Array.isArray(activity) || !Array.isArray(interactions)) fail('ticket arrays');
+    if (new Set(comments.map(c => c.id)).size !== comments.length) fail('duplicate comment');
+    for (const c of comments) {
+      if (!c.id || c.issueId !== issue.id || c.companyId !== issue.companyId || typeof c.body !== 'string') fail('comment identity');
+    }
+    // Current APIs do not certify deleted comments or prior description bodies.
+    // Never invent revision authors, write-time trust, or history completeness.
+    const descriptionSources = [{ id: issue.id, issueId: issue.id, companyId: issue.companyId,
+      sourceKind: 'description', revisionId: null, body: issue.description ?? '',
+      authorAgentId: null, authorUserId: null, createdAt: null, updatedAt: null, sourceProvenance: null }];
+    return { issue, comments, activity, interactions, descriptionSources };
   }
   const own = await readOwn(path);
   const ancestors = [];
@@ -65,6 +75,7 @@ export async function collectSourceTicket(reference, read) {
     if (canonical(fresh) !== canonical(s)) fail(s.issue.id);
   }
   return { issue: own.issue, comments: own.comments, descriptionSources: own.descriptionSources,
-    activity: own.activity, interactions: own.interactions, historyComplete: true,
+    activity: own.activity, interactions: own.interactions, historyComplete: false,
+    authorityLimit: 'Current APIs do not certify historical description/deletion completeness or write-time trust',
     authorityScope: ancestors.flatMap(a => [...a.descriptionSources, ...a.comments]) };
 }

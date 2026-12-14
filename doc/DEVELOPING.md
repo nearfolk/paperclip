@@ -21,7 +21,7 @@ GitHub Actions owns `pnpm-lock.yaml`.
 
 - Do not commit `pnpm-lock.yaml` in pull requests.
 - Pull request CI validates dependency resolution when manifests change.
-- Pushes to `master` regenerate `pnpm-lock.yaml` with `pnpm install --lockfile-only --no-frozen-lockfile`, commit it back if needed, and then run verification with `--frozen-lockfile`.
+- Pushes to an applicable review base generate a lockfile artifact with lifecycle scripts disabled. The refresh workflow does not push or merge. Promotion remains blocked pending the bounded policy decision in `doc/CI-ONLY-CORRECTION.md`.
 
 ## Start Dev
 

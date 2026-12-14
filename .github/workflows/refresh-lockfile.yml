@@ -1,96 +1,48 @@
 name: Refresh Lockfile
-
 on:
   push:
-    branches:
-      - master
+    branches: [master, review/validated-run-writes-base, review/progress-controls-base]
   workflow_dispatch:
-
+permissions:
+  contents: read
 concurrency:
-  group: refresh-lockfile-master
+  group: refresh-lockfile-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
   refresh:
+    if: contains(fromJSON('["refs/heads/master","refs/heads/review/validated-run-writes-base","refs/heads/review/progress-controls-base"]'), github.ref)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+      - name: Checkout immutable review base
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
         with:
           version: 9.15.4
           run_install: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
-          node-version: 20
-          cache: pnpm
-
-      - name: Refresh pnpm lockfile
+          node-version: '24'
+      - name: Generate CI-owned lockfile
         run: pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
-
-      - name: Fail on unexpected file changes
+      - name: Verify output scope and record generation input
         run: |
-          changed="$(git status --porcelain)"
-          if [ -z "$changed" ]; then
-            echo "Lockfile is already up to date."
-            exit 0
-          fi
-          if printf '%s\n' "$changed" | grep -Fvq ' pnpm-lock.yaml'; then
-            echo "Unexpected files changed during lockfile refresh:"
-            echo "$changed"
-            exit 1
-          fi
-
-      - name: Create or update pull request
-        id: upsert-pr
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO_OWNER: ${{ github.repository_owner }}
-        run: |
-          if git diff --quiet -- pnpm-lock.yaml; then
-            echo "Lockfile unchanged, nothing to do."
-            echo "pr_url=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          BRANCH="chore/refresh-lockfile"
-          git config user.name "lockfile-bot"
-          git config user.email "lockfile-bot@users.noreply.github.com"
-
-          git checkout -B "$BRANCH"
-          git add pnpm-lock.yaml
-          git commit -m "chore(lockfile): refresh pnpm-lock.yaml"
-          git push --force origin "$BRANCH"
-
-          # Only reuse an open PR from this repository owner, not a fork with the same branch name.
-          pr_url="$(
-            gh pr list --state open --head "$BRANCH" --json url,headRepositoryOwner \
-              --jq ".[] | select(.headRepositoryOwner.login == \"$REPO_OWNER\") | .url" |
-            head -n 1
-          )"
-          if [ -z "$pr_url" ]; then
-            pr_url="$(gh pr create \
-              --head "$BRANCH" \
-              --title "chore(lockfile): refresh pnpm-lock.yaml" \
-              --body "Auto-generated lockfile refresh after dependencies changed on master. This PR only updates pnpm-lock.yaml.")"
-            echo "Created new PR: $pr_url"
-          else
-            echo "PR already exists: $pr_url"
-          fi
-          echo "pr_url=$pr_url" >> "$GITHUB_OUTPUT"
-
-      - name: Enable auto-merge for lockfile PR
-        if: steps.upsert-pr.outputs.pr_url != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh pr merge --auto --squash --delete-branch "${{ steps.upsert-pr.outputs.pr_url }}"
+          git diff --exit-code -- . ':!pnpm-lock.yaml'
+          test -z "$(git ls-files --others --exclude-standard)"
+          sha256sum pnpm-lock.yaml > lockfile.sha256
+          printf '%s\n' "$GITHUB_SHA" > generation-base.txt
+      - name: Retain generation artifact for protected review
+        uses: actions/upload-artifact@v7
+        with:
+          name: lockfile-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            pnpm-lock.yaml
+            lockfile.sha256
+            generation-base.txt
+          if-no-files-found: error
+          retention-days: 14
+      # Promotion requires independent QA and the distinct protected operator.
+      # Current PR policy rejects manual lockfile commits. See CI-ONLY-CORRECTION.md.

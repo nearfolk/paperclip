@@ -102,3 +102,29 @@ test('security runner reports only the immutable event head with all scanners in
   assert.match(report.output.summary, /ci-tampering/); assert.match(report.output.summary, /secret-scan/);
   assert.equal(JSON.stringify(report).includes('abcdefghijklmnopqrstuvwxyz'), false);
 });
+
+test('real Git inventories more than 3000 files, renames and binary data without hooks or textconv', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'diff-coverage-'));
+  const git = args => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    git(['init']); git(['config', 'user.email', 'fixture@example.invalid']); git(['config', 'user.name', 'fixture']);
+    writeFileSync(join(dir, 'old.txt'), 'old content\n');
+    git(['add', '.']); git(['commit', '-m', 'base']); const b = git(['rev-parse', 'HEAD']);
+    git(['mv', 'old.txt', 'renamed.txt']);
+    for (let n = 0; n < 3001; n++) writeFileSync(join(dir, `${n}.txt`), 'safe\n');
+    writeFileSync(join(dir, 'binary.dat'), Buffer.from('\0secret="abcdefghijklmnopqrstuvwxyz012345"\n'));
+    writeFileSync(join(dir, '.gitattributes'), '*.dat -diff\n*.txt diff=hostile\n');
+    git(['config', 'diff.hostile.textconv', `touch ${dir}/EXECUTED`]);
+    git(['add', '.']); git(['commit', '-m', 'candidate']);
+    const h = git(['rev-parse', 'HEAD']);
+    const files = collectGitDiff('synthetic', repo, h, b, { source: dir });
+    assert.equal(files.length, 3005);
+    assert.equal(files.find(f => f.filename === 'old.txt').status, 'removed');
+    assert.equal(files.find(f => f.filename === 'renamed.txt').status, 'added');
+    assert.match(files.find(f => f.filename === 'binary.dat').patch, /secret=/);
+    assert.equal(existsSync(join(dir, 'EXECUTED')), false);
+    writeFileSync(join(dir, 'binary.dat'), Buffer.from([0xff, 0xfe]));
+    git(['add', '.']); git(['commit', '-m', 'invalid utf8']);
+    assert.throws(() => collectGitDiff('synthetic', repo, git(['rev-parse', 'HEAD']), h, { source: dir }), /collection failed/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

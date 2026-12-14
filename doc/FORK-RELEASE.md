@@ -1,3 +1,7 @@
+# Current CI-only correction
+
+Read [CI-ONLY-CORRECTION.md](CI-ONLY-CORRECTION.md) before using the historical procedure below. All eleven FAIL verdicts remain unretracted. Current API collection does not certify historical completeness, and protected activation remains blocked. No older bootstrap or promotion instructions authorize a bypass.
+
 # Protected activation in the company fork
 
 > CI-only scope update (2026-12-01): the runtime provenance producer and migration

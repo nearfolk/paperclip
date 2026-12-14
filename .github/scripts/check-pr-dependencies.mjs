@@ -11,22 +11,9 @@ function buildContentsPath(repo, filename, ref) {
   return `/repos/${repo}/contents/${filename.split('/').map(encodeURIComponent).join('/')}?${new URLSearchParams({ ref }).toString()}`;
 }
 
-export async function resolveBaseRef(fetchFromGitHub, token, repo, prNumber, baseRef) {
-  if (baseRef) {
-    return baseRef;
-  }
-
-  const pr = await fetchFromGitHub(`/repos/${repo}/pulls/${prNumber}`, token);
-  if (pr.base?.ref) {
-    return pr.base.ref;
-  }
-
-  const repository = await fetchFromGitHub(`/repos/${repo}`, token);
-  if (repository.default_branch) {
-    return repository.default_branch;
-  }
-
-  throw new Error(`Unable to resolve a base branch for ${repo}#${prNumber}.`);
+export async function resolveBaseRef(_fetch, _token, _repo, _number, baseRef) {
+  if (!/^[a-f0-9]{40}$/.test(baseRef ?? '')) throw new Error('Exact base SHA required');
+  return baseRef;
 }
 
 export function parseManifest(response) {
@@ -43,7 +30,9 @@ export function parseManifest(response) {
   return pkg;
 }
 
-export async function checkDependencies(files, token, repo, prNumber, baseRef, fetchFromGitHub = ghFetch, headRef = `refs/pull/${prNumber}/head`) {
+export async function checkDependencies(files, token, repo, prNumber, baseRef, fetchFromGitHub = ghFetch, headRef) {
+  if (!/^[a-f0-9]{40}$/.test(headRef ?? '')) throw new Error('Exact head SHA required');
+  const resolvedBaseRef = await resolveBaseRef(fetchFromGitHub, token, repo, prNumber, baseRef);
   const pkgFiles = files.filter(
     f => f.filename.endsWith('package.json') &&
          !f.filename.includes('node_modules') &&
@@ -52,7 +41,6 @@ export async function checkDependencies(files, token, repo, prNumber, baseRef, f
 
   if (pkgFiles.length === 0) return { passed: true, informational: [] };
 
-  const resolvedBaseRef = await resolveBaseRef(fetchFromGitHub, token, repo, prNumber, baseRef);
   const newPackages = new Set();
 
   for (const file of pkgFiles) {
@@ -88,8 +76,10 @@ export async function checkDependencies(files, token, repo, prNumber, baseRef, f
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { GH_TOKEN, GH_REPO, PR_NUMBER, PR_FILES, PR_BASE_REF } = process.env;
-  const files = JSON.parse(PR_FILES ?? '[]');
-  const result = await checkDependencies(files, GH_TOKEN, GH_REPO, PR_NUMBER, PR_BASE_REF);
+  const { GH_TOKEN, GH_REPO, PR_NUMBER, PR_HEAD_SHA, PR_BASE_SHA } = process.env;
+  const { immutableSnapshot, assertCurrentPair } = await import('./immutable-pr-diff.mjs');
+  const { files } = await immutableSnapshot(ghFetch, GH_TOKEN, GH_REPO, PR_NUMBER, PR_HEAD_SHA, PR_BASE_SHA);
+  const result = await checkDependencies(files, GH_TOKEN, GH_REPO, PR_NUMBER, PR_BASE_SHA, ghFetch, PR_HEAD_SHA);
+  await assertCurrentPair(ghFetch, GH_TOKEN, GH_REPO, PR_NUMBER, PR_HEAD_SHA, PR_BASE_SHA);
   console.log(JSON.stringify(result));
 }

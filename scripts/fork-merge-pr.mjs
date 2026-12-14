@@ -53,21 +53,18 @@ function latestRun(path, head) {
 }
 function github(contract) {
   const pr = gh(['pr', 'view', String(contract.pr), '--repo', REPOSITORY, '--json', 'state,isDraft,headRefOid,baseRefOid,baseRefName,labels']);
-  const master = api('git/ref/heads/master').object.sha;
+  const base = api(`git/ref/heads/${contract.baseRef}`).object.sha;
   const run = latestRun('pr.yml', contract.head);
   const reviewRun = latestRun('commitperclip-review.yml', contract.head);
   const checks = paged(`commits/${contract.head}/check-runs?per_page=100&filter=latest`, 'check_runs');
   const statuses = paged(`commits/${contract.head}/statuses?per_page=100`);
-  const latestStatuses = new Map();
-  for (const s of statuses) if (!latestStatuses.has(s.context)) latestStatuses.set(s.context, s);
-  if ([...latestStatuses.values()].some(s => s.state !== 'success')) throw new Error('Additional commit status failed or pending');
   return {
-    pr, master, compare: api(`compare/${master}...${contract.head}`),
+    pr, base, statuses, compare: api(`compare/${base}...${contract.head}`),
     workflow: content('.github/workflows/pr.yml', contract.head), run,
     jobs: paged(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`, 'jobs'),
     reviewRun, reviewJobs: paged(`actions/runs/${reviewRun.id}/attempts/${reviewRun.run_attempt}/jobs?per_page=100`, 'jobs'),
     reviewLog: contract.bootstrap ? command('gh', ['run', 'view', String(reviewRun.id), '--repo', REPOSITORY, '--log-failed']) : '',
-    oldReview: contract.bootstrap ? content('.github/workflows/commitperclip-review.yml', master) : '',
+    oldReview: contract.bootstrap ? content('.github/workflows/commitperclip-review.yml', base) : '',
     checks, reviews: paged(`pulls/${contract.pr}/reviews?per_page=100`), contract,
   };
 }
@@ -90,6 +87,8 @@ export async function verify(args, cfg = config()) {
     ticket(contract.implementationTicket, cfg),
   ]);
   assertRequiredFailureHistory(contract, histories);
+  if ([snapshot, implementation, ...histories, ...required].some(s => s.historyComplete !== true))
+    throw new Error('Supported current issue/comments/activity/interactions APIs cannot certify historical completeness; protected activation remains blocked');
   const sources = [snapshot, implementation, ...histories, ...required].flatMap(snapshotSources);
   const runs = await Promise.all([...new Set(sources.map(s => s.createdByRunId).filter(Boolean))]
     .map(id => paperclip(`/heartbeat-runs/${encodeURIComponent(id)}`, cfg)));
@@ -113,7 +112,7 @@ export async function verify(args, cfg = config()) {
       throw new Error('Run authority metadata changed');
   }
   const state = github(contract);
-  if (state.master !== contract.base || state.pr.baseRefOid !== contract.base) throw new Error('Receipt base is not fresh master');
+  if (state.base !== contract.base || state.pr.baseRefOid !== contract.base) throw new Error('Receipt base is not the fresh applicable base');
   const evaluation = evaluateForkGithub(state);
   return { qa, contract, state, evaluation };
 }
@@ -138,13 +137,16 @@ export async function main(argv = process.argv.slice(2), dependencies = {}) {
   if (args.mode === '--merge') {
     const quote = `Designated QA verdict from ${args.qaTicket}, ${result.qa.passAt}:\n\n${result.qa.passComment.body.split('\n').map(l => `> ${l}`).join('\n')}`;
     run('gh', ['pr', 'comment', args.pr, '--repo', REPOSITORY, '--body-file', '-'], quote);
-    // Re-read tickets, ancestors, handoff, CI and master after the comment write.
+    // Re-read tickets, ancestors, handoff, CI and applicable base after the comment write.
     result = await verifyNow(args);
-    const latest = JSON.parse(run('gh', ['api', `repos/${REPOSITORY}/git/ref/heads/master`]));
-    if (latest.object.sha !== result.state.master) throw new Error('Master moved immediately before merge');
+    const latest = JSON.parse(run('gh', ['api', `repos/${REPOSITORY}/git/ref/heads/${result.contract.baseRef}`]));
+    if (latest.object.sha !== result.state.base) throw new Error('Applicable base moved immediately before merge');
+    const finalPr = JSON.parse(run('gh', ['api', `repos/${REPOSITORY}/pulls/${args.pr}`]));
+    if (finalPr.state !== 'open' || finalPr.head?.sha !== args.head || finalPr.base?.ref !== result.contract.baseRef || finalPr.base?.sha !== result.state.base)
+      throw new Error('PR pair moved immediately before merge');
     run('gh', ['pr', 'merge', args.pr, '--repo', REPOSITORY, '--admin', '--squash', '--match-head-commit', args.head]);
   }
-  console.log(`Fork gate ${args.mode === '--merge' ? 'merge submitted' : 'verified'} at ${args.head}; eligible ${result.qa.eligibleAt}; freshness: immutable master comparison; bootstrap: ${result.contract.bootstrap}`);
+  console.log(`Fork gate ${args.mode === '--merge' ? 'merge submitted' : 'verified'} at ${args.head}; eligible ${result.qa.eligibleAt}; freshness: dedicated status and immutable applicable-base comparison; bootstrap: ${result.contract.bootstrap}`);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch(() => {
   console.error('Protected fork activation failed. No eligibility can be inferred. Inspect the failing evidence with read-only tools.');

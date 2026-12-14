@@ -8,13 +8,13 @@ test('passes when lockfile is not changed', () => {
   assert.equal(checkLockfile(makeFiles(['src/foo.ts']), 'someuser', 'fix/bug').passed, true);
 });
 
-test('passes when lockfile changed by refresh bot on correct branch', () => {
+test('rejects branch-name promotion even for the former refresh bot', () => {
   const result = checkLockfile(
     makeFiles(['pnpm-lock.yaml']),
     'github-actions[bot]',
     'chore/refresh-lockfile'
   );
-  assert.equal(result.passed, true);
+  assert.equal(result.passed, false);
 });
 
 test('fails when lockfile changed by regular user', () => {
