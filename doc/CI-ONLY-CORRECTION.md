@@ -125,6 +125,42 @@ B `916c13501f80c7d1d659b89e4a06dc47366aa80f`. Its F2/F3 FAIL is now the
 thirteenth retained record. All eleven original composite FAILs and both later
 composite FAILs remain effective; this author retracts none of them.
 
+### Exact archive inventory correction
+
+The subsequent [original-author verdict](/LIV/issues/LIV-12122#comment-78067829-21ac-4d65-8957-90ca05455b58)
+is FAIL at H `3cdb5f10bb5a88211b67d5d54e8ca1490264da70`,
+B `916c13501f80c7d1d659b89e4a06dc47366aa80f`. It confirms F1 corrected
+at that pair, retains F2/F3 and every composite FAIL, and adds F4: trimming
+the ZIP listing discards extra whitespace-only member names. The required
+history now retains this fourteenth authenticated negative record, its body
+hash, original author, failed head and F2/F3/F4 finding IDs. The complete
+eleven-row original-author disposition is in that verdict; no retraction is
+inferred or authored here.
+
+| Finding | Implementation response; independent acceptance outstanding |
+|---|---|
+| F4: exact archive inventory | Remove only the final newline delimiter from `unzip -Z1`. Require exactly two entries and compare their full names. Do not trim member names. Reject extra members before streaming any bytes. |
+| F2: execution authority | Unchanged and blocking; CTO retains the existing evidence investigation. No predicate relaxation or repeated broad decision request. |
+| F3: installation/promotion | Prepared code remains uninstalled. F4 correction needs independent verification; all three per-base contracts, ordinary jobs, authority and release gates remain required. |
+
+This follow-up changes only `.github/scripts/lockfile-promotion.mjs`,
+`.github/scripts/tests/lockfile-promotion.test.mjs`,
+`doc/fork-required-history.json`, its inventory assertion in
+`scripts/fork-first-install.test.mjs`, and this document. It starts in a fresh
+worktree at the reviewed H and preserves all prior worktrees and held heads.
+The PR update is additive without force-push. Final H/B, complete diff and source
+hashes are supplied in the portable task evidence after commit.
+
+Fourteen real-ZIP regressions exercise both member orders through download
+and the full promotion verifier, with injected network responses and real
+`zip`/`unzip`. Valid two-member archives pass. Extra single-space, three-space,
+tab, newline, ordinary and padded-name members reject. Before the parser fix,
+four whitespace cases fail the expected-rejection assertion; after it, all
+74 focused promotion tests pass. The complete CI-only suite result is recorded
+in the handoff. No held application/native/runtime suite is run or claimed.
+All ordinary CI, security, freshness and per-base mapping above are unchanged;
+source tests do not establish live promotion or release acceptance.
+
 ### Execution authority remains unavailable
 
 The unsupported `/source-history` route returned HTTP 404. Supported current

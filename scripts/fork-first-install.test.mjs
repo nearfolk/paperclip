@@ -60,8 +60,8 @@ test('installation evidence is not transferable between review bases sharing a c
   x.contract.baseRef=x.contract.firstInstall.baseRef='review/progress-controls-base';
   assert.throws(()=>evaluateInstallation(x.contract,e));
 });
-test('all thirteen negative verdicts remain bound to release manifest',()=>{
-  assert.equal(REQUIRED_HISTORY.failures.length,13);
+test('all fourteen negative verdicts remain bound to release manifest',()=>{
+  assert.equal(REQUIRED_HISTORY.failures.length,14);
   const c={pr:42,firstInstall:{head},lockfilePromotion:null};
   c.manifestDigest=releaseManifestDigest(c);
   assert.notEqual(c.manifestDigest,HISTORY_MANIFEST_DIGEST);

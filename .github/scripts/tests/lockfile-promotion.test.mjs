@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { verifyArtifact, verifyLockfilePromotion, downloadArtifact, GENERATOR_FILES, pages } from '../lockfile-promotion.mjs';
 import { generationReceipt } from '../lockfile-generation-receipt.mjs';
 import { BASES, REPO, canonical, hash, readTree, readBlob } from '../immutable-ci-evidence.mjs';
@@ -118,3 +121,46 @@ for (const variant of ['valid', 'wrong digest', 'duplicate entry', 'path travers
   if (variant === 'valid') assert.deepEqual(Object.keys(await downloadArtifact(artifact, undefined, execute)).sort(), ['generation.json','pnpm-lock.yaml']);
   else await assert.rejects(downloadArtifact(artifact, undefined, execute));
 });
+
+// Real ZIPs exercise enumeration and the complete promotion path. Only network
+// responses are injected; zip creation and every unzip call use the real tools.
+for (const extra of [null, ' ', '   ', '\t', '\n', 'extra.txt', 'generation.json ']) {
+  for (const position of ['first', 'last']) test(`real ZIP inventory ${JSON.stringify(extra)} ${position}`, async () => {
+    const x = fixture();
+    const dir = mkdtempSync(join(tmpdir(), 'lockfile-zip-test-'));
+    try {
+      const names = ['generation.json', 'pnpm-lock.yaml'];
+      if (extra !== null) {
+        x.files[extra] = Buffer.from('unexpected member');
+        if (position === 'first') names.unshift(extra); else names.push(extra);
+      } else if (position === 'first') names.reverse();
+      for (const name of names) writeFileSync(join(dir, name), x.files[name]);
+      const path = join(dir, 'fixture.zip');
+      execFileSync('zip', ['-q', path, '--', ...names], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+      const archive = readFileSync(path);
+      x.artifact.digest = `sha256:${hash(archive)}`;
+      let streamed = 0;
+      const execute = (bin, args, options) => {
+        if (bin === 'gh') {
+          assert.deepEqual(args, ['api', `repos/${REPO}/actions/artifacts/30/zip`]);
+          return archive;
+        }
+        assert.equal(bin, 'unzip');
+        if (args[0] === '-p') streamed++;
+        return execFileSync(bin, args, options);
+      };
+      const download = (artifact, token) => downloadArtifact(artifact, token, execute);
+      const promote = () => verifyLockfilePromotion({ repo: REPO, number: 7, head, base,
+        fetchFromGitHub: x.fetchFromGitHub, download });
+      if (extra === null) {
+        assert.deepEqual(await download(x.artifact), x.files);
+        assert.equal((await promote()).lockfileSha256, hash(x.lockfile));
+        assert.equal(streamed, 4);
+      } else {
+        await assert.rejects(download(x.artifact), /download or validation failed/);
+        await assert.rejects(promote(), /download or validation failed/);
+        assert.equal(streamed, 0, 'reject inventory before streaming member bytes');
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}

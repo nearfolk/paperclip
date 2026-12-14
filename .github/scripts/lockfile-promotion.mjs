@@ -58,7 +58,11 @@ export async function downloadArtifact(artifact, token, execute = execFileSync) 
     if (artifact.digest !== `sha256:${hash(archive)}`) fail('Artifact archive digest mismatch');
     const path = join(dir, 'artifact.zip'); writeFileSync(path, archive);
     const unzip = args => execute('unzip', args, { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-    if (unzip(['-Z1', path]).toString('utf8').trim().split('\n').sort().join(',') !== 'generation.json,pnpm-lock.yaml') fail('Unexpected or duplicate archive entries');
+    // Remove only unzip's final line delimiter. Whitespace is part of a member
+    // name, including a name made entirely of spaces; never trim the inventory.
+    const entries = unzip(['-Z1', path]).toString('utf8').split('\n');
+    if (entries.pop() !== '' || entries.length !== 2
+      || entries.sort()[0] !== 'generation.json' || entries[1] !== 'pnpm-lock.yaml') fail('Unexpected or duplicate archive entries');
     return Object.fromEntries(['generation.json', 'pnpm-lock.yaml'].map(name => [name, unzip(['-p', path, name])]));
   } catch { fail('Lockfile artifact download or validation failed'); }
   finally { rmSync(dir, { recursive: true, force: true }); }
