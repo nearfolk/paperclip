@@ -21,7 +21,9 @@ cancellation and dependency controls.
 Skipped enqueue attempts keep a wake-request audit receipt and advance the timer
 baseline. They create no heartbeat run. Obsolete queued or pre-dispatch timers
 become cancelled with `heartbeat_timer_no_actionable_work` or
-`heartbeat_disabled`. This cancellation does not start an immediate recovery run.
+`heartbeat_disabled`. This cancellation does not start an immediate recovery run. Its status update
+matches the observed run status, so a stale queued-run check cannot overwrite
+a different claimant or finalizer.
 
 Assignment, comment, dependency-resolution and manual wakes keep their existing
 admission and authorization checks. The timer policy does not suppress those

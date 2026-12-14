@@ -413,6 +413,47 @@ describeEmbeddedPostgres("heartbeat stale queued-run invalidation", () => {
     expect(mockAdapterExecute).not.toHaveBeenCalled();
   });
 
+  it("does not overwrite another claimant during stale timer cancellation", async () => {
+    const { companyId, agentId } = await seedCompanyAndAgent({
+      heartbeatConfig: { enabled: true, skipTimerWhenNoActionableWork: true },
+    });
+    const runId = randomUUID();
+    const wakeupRequestId = randomUUID();
+    await db.insert(agentWakeupRequests).values({
+      id: wakeupRequestId, companyId, agentId, source: "timer", status: "queued",
+    });
+    await db.insert(heartbeatRuns).values({
+      id: runId, companyId, agentId, invocationSource: "timer", status: "queued", contextSnapshot: {}, wakeupRequestId,
+    });
+    let resume!: Promise<unknown>;
+    try {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`select id from heartbeat_runs where id = ${runId} for update`);
+        const [{ pid }] = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+        resume = heartbeatService(db).resumeQueuedRuns();
+        expect(await waitForCondition(async () => {
+          const [{ waiting }] = await db.execute<{ waiting: boolean }>(sql`
+            select exists (select 1 from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))) as waiting
+          `);
+          return waiting;
+        })).toBe(true);
+        // Simulate a separate server that claimed this run before our UPDATE.
+        await tx.update(heartbeatRuns).set({ status: "running" }).where(eq(heartbeatRuns.id, runId));
+        await tx.update(agentWakeupRequests).set({ status: "claimed" }).where(eq(agentWakeupRequests.id, wakeupRequestId));
+      });
+      await resume;
+      const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, runId));
+      const [wake] = await db.select().from(agentWakeupRequests).where(eq(agentWakeupRequests.id, wakeupRequestId));
+      expect(run.status).toBe("running");
+      expect(wake.status).toBe("claimed");
+      expect(mockAdapterExecute).not.toHaveBeenCalled();
+    } finally {
+      await resume?.catch(() => {});
+      // This test's other claimant has no adapter process; release its fixture.
+      await db.update(heartbeatRuns).set({ status: "cancelled" }).where(eq(heartbeatRuns.id, runId));
+    }
+  });
+
   it("does not invoke a timer when dependencies change during instruction hydration", async () => {
     const { companyId, agentId } = await seedCompanyAndAgent({
       heartbeatConfig: { enabled: true, skipTimerWhenNoActionableWork: true },

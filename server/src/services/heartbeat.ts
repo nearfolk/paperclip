@@ -8330,11 +8330,15 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
     runId: string,
     status: string,
     patch?: Partial<typeof heartbeatRuns.$inferInsert>,
+    expectedStatus?: string,
   ) {
     const updated = await db
       .update(heartbeatRuns)
       .set({ status, ...patch, updatedAt: new Date() })
-      .where(eq(heartbeatRuns.id, runId))
+      .where(and(
+        eq(heartbeatRuns.id, runId),
+        expectedStatus ? eq(heartbeatRuns.status, expectedStatus) : undefined,
+      ))
       .returning()
       .then((rows) => rows[0] ?? null);
 
@@ -11376,7 +11380,10 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
       : "Cancelled timer because heartbeat is disabled";
     const errorCode = policy.enabled ? "heartbeat_timer_no_actionable_work" : "heartbeat_disabled";
     const finishedAt = new Date();
-    const cancelled = await setRunStatus(run.id, "cancelled", { finishedAt, error: reason, errorCode });
+    const cancelled = await setRunStatus(run.id, "cancelled", { finishedAt, error: reason, errorCode }, run.status);
+    // A different claimant or finalizer owns a changed run. Leave its wake and
+    // execution locks intact; this stale caller must not dispatch it either.
+    if (!cancelled) return true;
     await setWakeupStatus(run.wakeupRequestId, "cancelled", { finishedAt, error: reason });
     if (cancelled) {
       await appendRunEvent(cancelled, await nextRunEventSeq(cancelled.id), {
