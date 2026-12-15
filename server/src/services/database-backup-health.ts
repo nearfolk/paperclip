@@ -88,6 +88,7 @@ function findLatestBackup(backupDir: string, nowMs: number) {
       const stat = statSync(fullPath);
       return { fullPath, name, stat };
     })
+    .filter(({ stat }) => stat.isFile())
     .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 
   const latest = candidates[0];
