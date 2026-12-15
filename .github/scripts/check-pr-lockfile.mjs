@@ -10,15 +10,11 @@ export function checkLockfile(files, prAuthor, prBranch) {
   const lockfileChanged = files.some(f => f.filename === 'pnpm-lock.yaml');
   if (!lockfileChanged) return { passed: true, failures: [] };
 
-  const isRefreshBot =
-    prAuthor === 'github-actions[bot]' && prBranch === 'chore/refresh-lockfile';
-
   return {
-    passed: isRefreshBot,
-    failures: isRefreshBot ? [] : [
-      'You have changes to `pnpm-lock.yaml` — `pr.yml` will hard-fail this PR with a confusing message about lockfile edits. ' +
-      'To fix: run `pnpm install` locally, exclude the lockfile from your commit, push again. ' +
-      'The lockfile is regenerated automatically by the refresh bot on a schedule.',
+    passed: false,
+    failures: [
+      'Manual pnpm-lock.yaml changes are rejected. CI regenerates manifest changes into the pr-lockfile artifact. ' +
+      'Base refresh artifacts require a separately reviewed promotion policy; a branch name does not authorize promotion.',
     ],
   };
 }
